@@ -8,6 +8,7 @@ export interface ResearchResult {
 
 export type PipelineStage =
   | "idle"
+  | "waking"
   | "searching"
   | "reading"
   | "writing"

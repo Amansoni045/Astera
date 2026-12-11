@@ -30,25 +30,29 @@ PROVIDER_MODELS = {
 }
 
 PROVIDER_TIMEOUTS = {
-    "groq": 30,
-    "gemini": 30,
-    "mistral": 30,
-    "openrouter": 45,
+    "groq": 20,
+    "gemini": 25,
+    "mistral": 25,
+    "openrouter": 30,
 }
 
 MODEL_TEMPERATURE = 0.0
+MODEL_MAX_TOKENS = 1800
 
 # Failover & Retry Settings
-MAX_RETRIES_PER_PROVIDER = 3
-INITIAL_RETRY_DELAY_SEC = 2.0
+MAX_RETRIES_PER_PROVIDER = 2
+INITIAL_RETRY_DELAY_SEC = 1.0
 BACKOFF_FACTOR = 2.0
-PROVIDER_COOLDOWN_SEC = 300.0  # 5 minutes cooldown after repeated provider failures
+PROVIDER_COOLDOWN_SEC = 60.0  # 1 minute cooldown after repeated provider failures
 
 # Tavily Search Configuration
-TAVILY_MAX_RESULTS = 6
-SEARCH_SNIPPET_MAX_LEN = 2500
+TAVILY_MAX_RESULTS = 4
+SEARCH_SNIPPET_MAX_LEN = 1200
 
 # Web Scraper Configuration
-SCRAPER_TIMEOUT = 8
+SCRAPER_TIMEOUT = 6
 SCRAPER_USER_AGENT = "Mozilla/5.0"
-SCRAPER_CONTENT_MAX_LEN = 3000
+SCRAPER_CONTENT_MAX_LEN = 1800
+
+# Maximum combined research context chars passed to Writer (keeps free-tier TPM happy)
+MAX_RESEARCH_CONTEXT_CHARS = 15000

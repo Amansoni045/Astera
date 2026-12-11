@@ -33,6 +33,7 @@ export default function WorkspacePage() {
     turns,
     stage,
     completedStages,
+    statusDetail,
     error,
     newResearch,
     loadConversation,
@@ -139,6 +140,7 @@ export default function WorkspacePage() {
                 turns={turns}
                 currentStage={stage}
                 completedStages={completedStages}
+                statusDetail={statusDetail}
                 isStreaming={isStreaming}
               />
 

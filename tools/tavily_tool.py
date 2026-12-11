@@ -19,8 +19,7 @@ tavily_client = TavilyClient(api_key=API_KEY) if API_KEY else None
 def execute_raw_search(query: str, max_results: int = TAVILY_MAX_RESULTS) -> List[Dict[str, str]]:
     """Execute raw Tavily search returning a list of dicts with title, url, and snippet."""
     if not tavily_client:
-        logger.error("[Tavily] TAVILY_API_KEY environment variable is not set.")
-        return []
+        raise RuntimeError("TAVILY_API_KEY is not configured on the backend.")
 
     logger.info(f"[Tavily] Executing raw search query: '{query}'")
 
@@ -28,7 +27,7 @@ def execute_raw_search(query: str, max_results: int = TAVILY_MAX_RESULTS) -> Lis
         results = tavily_client.search(
             query=query,
             max_results=max_results,
-            search_depth="advanced",
+            search_depth="basic",
         )
         raw_results = results.get("results", [])
         logger.info(f"[Tavily] Raw results returned: {len(raw_results)} for query '{query}'")

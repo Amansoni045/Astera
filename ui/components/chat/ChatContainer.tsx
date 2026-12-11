@@ -20,6 +20,7 @@ interface ChatContainerProps {
   activeStage?: PipelineStage;
   completedStages?: Set<string>;
   activeCompletedStages?: Set<string>;
+  statusDetail?: string | null;
   isStreaming?: boolean;
   onNewResearch?: () => void;
   userName?: string | null;
@@ -32,6 +33,7 @@ export function ChatContainer({
   activeStage = "idle",
   completedStages,
   activeCompletedStages,
+  statusDetail,
   onNewResearch,
   userName,
   userImage,
@@ -59,7 +61,7 @@ export function ChatContainer({
           {/* Assistant Turn: Streaming state or Completed Report */}
           {turn.isStreaming ? (
             <div className="py-4">
-              <ResearchProgress stage={stageToUse} completedStages={stagesToUse} />
+              <ResearchProgress stage={stageToUse} completedStages={stagesToUse} statusDetail={statusDetail} />
             </div>
           ) : turn.result ? (
             <div className="py-2">

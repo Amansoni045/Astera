@@ -5,7 +5,10 @@ Exposes JSON API, SSE progress stream, health check, and dynamic production CORS
 
 import json
 import logging
+import queue
 import re
+import threading
+import time
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -127,15 +130,50 @@ def research_stream(topic: str, request: Request):
     origin = get_cors_origin(request)
 
     def event_generator():
-        try:
-            for item in stream_research_pipeline(topic_clean):
-                event_name = item["event"]
-                payload = json.dumps(item["data"])
-                yield f"event: {event_name}\ndata: {payload}\n\n"
-        except Exception as exc:
-            logger.error(f"SSE stream error: {exc}")
-            err_data = json.dumps({"detail": str(exc)})
-            yield f"event: error\ndata: {err_data}\n\n"
+        ev_queue: queue.Queue = queue.Queue()
+        max_duration_sec = 180.0
+        heartbeat_interval_sec = 8.0
+        start_time = time.monotonic()
+
+        def worker():
+            try:
+                for item in stream_research_pipeline(topic_clean):
+                    ev_queue.put(("item", item))
+            except Exception as exc:
+                logger.error(f"SSE stream error: {exc}")
+                ev_queue.put(("error", str(exc)))
+            finally:
+                ev_queue.put(("done", None))
+
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+
+        while True:
+            elapsed = time.monotonic() - start_time
+            if elapsed > max_duration_sec:
+                err_data = json.dumps({
+                    "detail": "Research timed out while waiting for the LLM provider. Please retry."
+                })
+                yield f"event: error\ndata: {err_data}\n\n"
+                break
+
+            try:
+                kind, payload = ev_queue.get(timeout=heartbeat_interval_sec)
+            except queue.Empty:
+                hb_data = json.dumps({"elapsed": int(time.monotonic() - start_time)})
+                yield f"event: heartbeat\ndata: {hb_data}\n\n"
+                continue
+
+            if kind == "item":
+                event_name = payload["event"]
+                data_str = json.dumps(payload["data"])
+                yield f"event: {event_name}\ndata: {data_str}\n\n"
+            elif kind == "error":
+                err_data = json.dumps({"detail": payload})
+                yield f"event: error\ndata: {err_data}\n\n"
+                break
+            elif kind == "done":
+                break
 
     return StreamingResponse(
         event_generator(),

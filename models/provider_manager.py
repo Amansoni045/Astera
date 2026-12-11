@@ -2,6 +2,7 @@
 
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Any, Callable, Dict, List, Optional, Sequence, Type, Union
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -30,7 +31,11 @@ logger = logging.getLogger(__name__)
 
 def is_retryable_error(exc: Exception) -> bool:
     """Check if exception is a retryable network / rate-limit / server error."""
+    if isinstance(exc, (TimeoutError, FuturesTimeoutError)):
+        return True
     msg = str(exc).lower()
+    if any(non_retry in msg for non_retry in ["413", "request too large", "context_length", "context length", "404", "401", "403"]):
+        return False
     return any(
         err in msg
         for err in [
@@ -39,6 +44,7 @@ def is_retryable_error(exc: Exception) -> bool:
             "too many requests",
             "quota",
             "timeout",
+            "timed out",
             "500",
             "502",
             "503",
@@ -81,6 +87,7 @@ class ProviderManager:
         """Returns ordered list of available providers not currently in cooldown."""
         now = time.time()
         candidates = []
+        cooled_down = []
 
         for name in PROVIDER_PRIORITY:
             provider = self._provider_registry.get(name)
@@ -94,17 +101,25 @@ class ProviderManager:
             cooldown_time = self._cooldown_until.get(name, 0.0)
             if now < cooldown_time:
                 remaining = int(cooldown_time - now)
-                logger.debug(f"Skipping {provider.name}: in cooldown for {remaining}s")
+                logger.debug(f"Provider {provider.name} in cooldown for {remaining}s")
+                cooled_down.append((cooldown_time, provider))
                 continue
 
             candidates.append(provider)
+
+        # If all configured providers are in cooldown from prior requests,
+        # try the ones whose cooldown expires soonest rather than failing immediately.
+        if not candidates and cooled_down:
+            cooled_down.sort(key=lambda pair: pair[0])
+            candidates = [pair[1] for pair in cooled_down]
 
         return candidates
 
     def mark_failed(self, provider_name: str, reason: str):
         """Mark provider as failed and set cooldown timestamp."""
+        key = provider_name.lower()
         cooldown_until = time.time() + PROVIDER_COOLDOWN_SEC
-        self._cooldown_until[provider_name] = cooldown_until
+        self._cooldown_until[key] = cooldown_until
         logger.warning(
             f"Provider '{provider_name}' failed ({reason}). "
             f"Placed in cooldown for {int(PROVIDER_COOLDOWN_SEC)}s."
@@ -138,14 +153,28 @@ class ProviderManager:
             success = False
 
             for attempt in range(1, MAX_RETRIES_PER_PROVIDER + 1):
+                executor = ThreadPoolExecutor(max_workers=1)
                 try:
-                    if hasattr(llm, "_generate"):
-                        res = llm._generate(messages=messages, stop=stop, run_manager=run_manager, **kwargs)
-                    else:
+                    def _call_llm() -> ChatResult:
+                        if hasattr(llm, "_generate"):
+                            return llm._generate(messages=messages, stop=stop, run_manager=run_manager, **kwargs)
                         output_msg = llm.invoke(messages, stop=stop, config={"callbacks": run_manager}, **kwargs)
-                        res = ChatResult(generations=[ChatGeneration(message=output_msg)])
+                        return ChatResult(generations=[ChatGeneration(message=output_msg)])
 
+                    future = executor.submit(_call_llm)
+                    res = future.result(timeout=provider.timeout + 5)
                     return res
+                except FuturesTimeoutError as exc:
+                    last_exception = TimeoutError(
+                        f"{provider.name} timed out after {provider.timeout + 5}s"
+                    )
+                    logger.warning(
+                        f"{provider.name} attempt {attempt}/{MAX_RETRIES_PER_PROVIDER} timed out after {provider.timeout + 5}s"
+                    )
+                    if attempt == MAX_RETRIES_PER_PROVIDER:
+                        break
+                    time.sleep(delay)
+                    delay *= BACKOFF_FACTOR
                 except Exception as exc:
                     last_exception = exc
                     logger.warning(
@@ -157,6 +186,8 @@ class ProviderManager:
 
                     time.sleep(delay)
                     delay *= BACKOFF_FACTOR
+                finally:
+                    executor.shutdown(wait=False, cancel_futures=True)
 
             # Provider failed all retries — failover to next candidate
             next_candidates = [p for p in candidates if p.name != provider.name]

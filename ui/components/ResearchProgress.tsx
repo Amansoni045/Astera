@@ -16,12 +16,14 @@ import { cn } from "@/lib/utils";
 interface ResearchProgressProps {
   stage: PipelineStage;
   completedStages: Set<string>;
+  statusDetail?: string | null;
 }
 
-export function ResearchProgress({ stage, completedStages }: ResearchProgressProps) {
+export function ResearchProgress({ stage, completedStages, statusDetail }: ResearchProgressProps) {
   const [tickerIndex, setTickerIndex] = useState(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
+  const isWaking = stage === "waking";
   const currentIndex = STAGE_ORDER.indexOf(stage as (typeof STAGE_ORDER)[number]);
 
   // Elapsed timer tracking seconds elapsed since progress mounted
@@ -45,18 +47,37 @@ export function ResearchProgress({ stage, completedStages }: ResearchProgressPro
     .reverse()
     .find((item) => elapsedSeconds >= item.thresholdSeconds);
 
-  const currentStatusMsg = ROTATING_STATUS_MESSAGES[tickerIndex];
+  const currentStatusMsg = isWaking
+    ? statusDetail || `Waking up backend server (${elapsedSeconds}s)...`
+    : statusDetail || ROTATING_STATUS_MESSAGES[tickerIndex];
 
   return (
     <div className="flex flex-col gap-10 w-full" aria-label="Research progress">
       {/* Live Region for Screen Readers */}
       <div className="sr-only" aria-live="polite" aria-atomic="true">
-        {`Current step: ${PIPELINE_STEPS[currentIndex]?.label || "Working"}. ${currentStatusMsg}`}
+        {isWaking
+          ? `Backend server is waking up. ${currentStatusMsg}`
+          : `Current step: ${PIPELINE_STEPS[currentIndex]?.label || "Working"}. ${currentStatusMsg}`}
       </div>
+
+      {/* Waking Up Backend Banner */}
+      {isWaking && (
+        <div className="flex items-start gap-3 rounded-xl border border-amber-300/60 dark:border-amber-700/50 bg-amber-50/70 dark:bg-amber-950/30 p-4 shadow-sm">
+          <Loader2 className="mt-0.5 h-4 w-4 flex-shrink-0 animate-spin text-amber-600 dark:text-amber-400" aria-hidden="true" />
+          <div className="flex flex-col gap-1">
+            <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+              Waking up backend server ({elapsedSeconds}s)
+            </p>
+            <p className="text-xs text-amber-700/90 dark:text-amber-400/90 leading-relaxed">
+              {statusDetail || "The backend service is starting up from sleep. Research will start automatically as soon as it responds."}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Reassuring Long Wait Notification Banner */}
       <AnimatePresence mode="wait">
-        {currentLongWait && (
+        {!isWaking && currentLongWait && (
           <motion.div
             key={currentLongWait.thresholdSeconds}
             initial={{ opacity: 0, y: -8 }}
@@ -78,15 +99,20 @@ export function ResearchProgress({ stage, completedStages }: ResearchProgressPro
         {/* Left Column: Timeline & Rotating Status */}
         <div className="md:col-span-2 flex flex-col gap-6">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-600">
-              Research Timeline
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-600">
+                Research Timeline
+              </p>
+              <span className="text-[11px] tabular-nums text-zinc-400 dark:text-zinc-600">
+                {elapsedSeconds}s
+              </span>
+            </div>
 
             {/* Rotating Status Ticker */}
             <div className="mt-2 h-7 flex items-center overflow-hidden">
               <AnimatePresence mode="wait">
                 <motion.p
-                  key={tickerIndex}
+                  key={statusDetail ? `detail-${statusDetail}` : tickerIndex}
                   initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
