@@ -33,6 +33,11 @@ export function useConversation() {
   const [error, setError] = useState<string | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const wakeAbortRef = useRef<AbortController | null>(null);
+  const turnsRef = useRef<ChatTurn[]>(turns);
+
+  useEffect(() => {
+    turnsRef.current = turns;
+  }, [turns]);
 
   const cleanupActiveRun = useCallback(() => {
     if (wakeAbortRef.current) {
@@ -219,6 +224,22 @@ export function useConversation() {
       setStage("searching");
       setStatusDetail("Starting research pipeline...");
 
+      // Check if there is a substantive prior research turn for follow-up context
+      const priorResearchTurn = [...turnsRef.current]
+        .reverse()
+        .find(
+          (t) =>
+            t.result?.report &&
+            Boolean(t.result.search_results || t.result.scraped_content || t.result.report.length > 350),
+        );
+
+      const followupContext = priorResearchTurn?.result
+        ? {
+            previousTopic: priorResearchTurn.result.topic,
+            previousReport: priorResearchTurn.result.report.slice(0, 3500),
+          }
+        : undefined;
+
       const closeStream = streamResearchTopic(
         prompt,
         async (eventName, data) => {
@@ -272,7 +293,7 @@ export function useConversation() {
               break;
             case "finished": {
               cleanupRef.current = null;
-              setCompletedStages(new Set(["searching", "reading", "writing", "checking"]));
+              setCompletedStages(new Set(["searching", "reading", "writing"]));
               setStage("done");
               setStatusDetail(null);
 
@@ -358,6 +379,7 @@ export function useConversation() {
             ),
           );
         },
+        followupContext,
       );
       cleanupRef.current = closeStream;
     },

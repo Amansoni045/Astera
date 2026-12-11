@@ -56,3 +56,9 @@ SCRAPER_CONTENT_MAX_LEN = 1800
 
 # Maximum combined research context chars passed to Writer (keeps free-tier TPM happy)
 MAX_RESEARCH_CONTEXT_CHARS = 15000
+FOLLOWUP_CONTEXT_MAX_CHARS = 3500
+
+# In-memory TTL cache & per-IP rate limiting for free-tier protection
+CACHE_TTL_SEC = 600.0
+CACHE_MAX_ENTRIES = 50
+RATE_LIMIT_COOLDOWN_SEC = 5.0

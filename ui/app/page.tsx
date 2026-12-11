@@ -142,6 +142,7 @@ export default function WorkspacePage() {
                 completedStages={completedStages}
                 statusDetail={statusDetail}
                 isStreaming={isStreaming}
+                onNewResearch={newResearch}
               />
 
               {/* Error Alert Display */}
@@ -160,6 +161,16 @@ export default function WorkspacePage() {
                   </button>
                 </div>
               )}
+
+              {/* Bottom Multi-Turn Follow-Up Input */}
+              <div className="sticky bottom-4 z-20 pt-4 bg-white/80 dark:bg-zinc-950/80 backdrop-blur-md">
+                <SearchInput
+                  onSubmit={handleSubmit}
+                  disabled={isStreaming}
+                  placeholder="Ask a follow-up question or enter a topic to research…"
+                  submitLabel="Send"
+                />
+              </div>
             </div>
           )}
         </div>

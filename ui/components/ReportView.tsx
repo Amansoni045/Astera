@@ -27,6 +27,32 @@ export function ReportView({ result, onNewResearch }: ReportViewProps) {
     result.search_results,
   );
 
+  const isConversationalReply =
+    parsed.sections.length === 0 &&
+    parsed.sources.length === 0 &&
+    !result.search_results &&
+    !result.scraped_content &&
+    !result.feedback;
+
+  if (isConversationalReply) {
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.35, ease: "easeOut" }}
+        className="w-full max-w-3xl mx-auto rounded-2xl border border-zinc-200/80 dark:border-zinc-800/80 bg-zinc-50/70 dark:bg-zinc-900/50 p-5 shadow-sm"
+      >
+        <div className="flex items-center gap-2 mb-3">
+          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-bold">
+            A
+          </div>
+          <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">Astera</span>
+        </div>
+        <MarkdownRenderer content={result.report} />
+      </motion.div>
+    );
+  }
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 16 }}

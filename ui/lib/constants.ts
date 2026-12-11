@@ -16,18 +16,12 @@ export const PIPELINE_STEPS: PipelineStep[] = [
     label: "Writing your report",
     description: "Synthesising everything into a structured overview",
   },
-  {
-    id: "checking",
-    label: "Checking for missing information",
-    description: "Reviewing the report for completeness and accuracy",
-  },
 ];
 
 export const STAGE_ORDER: Array<(typeof PIPELINE_STEPS)[number]["id"]> = [
   "searching",
   "reading",
   "writing",
-  "checking",
 ];
 
 export const ROTATING_STATUS_MESSAGES = [

@@ -141,13 +141,19 @@ export async function ensureBackendAwake(
   }
 }
 
+export interface StreamFollowupContext {
+  previousTopic?: string;
+  previousReport?: string;
+}
+
 export function streamResearchTopic(
   topic: string,
   onEvent: (event: string, data: any) => void,
   onError: (errMessage: string) => void,
+  followupContext?: StreamFollowupContext,
 ): () => void {
-  const url = `${API_BASE}/research/stream?topic=${encodeURIComponent(topic)}`;
-  let eventSource: EventSource | null = new EventSource(url);
+  const url = `${API_BASE}/research/stream`;
+  const controller = new AbortController();
   let isFinished = false;
   let stallTimer: ReturnType<typeof setTimeout> | null = null;
   const STALL_TIMEOUT_MS = 45000;
@@ -162,10 +168,9 @@ export function streamResearchTopic(
   const resetStallTimer = () => {
     clearStallTimer();
     stallTimer = setTimeout(() => {
-      if (!isFinished && eventSource) {
+      if (!isFinished) {
         isFinished = true;
-        eventSource.close();
-        eventSource = null;
+        controller.abort();
         onError(
           "Connection to the research backend stalled (no updates received for 45s). Please retry.",
         );
@@ -175,61 +180,126 @@ export function streamResearchTopic(
 
   resetStallTimer();
 
-  const events = [
-    "search_started",
-    "search_completed",
-    "reader_started",
-    "reader_completed",
-    "writer_started",
-    "writer_completed",
-    "critic_started",
-    "critic_completed",
-    "heartbeat",
-    "finished",
-    "error",
-  ];
+  const dispatchSseBlock = (block: string) => {
+    const lines = block.split(/\r?\n/);
+    let eventName = "message";
+    const dataLines: string[] = [];
 
-  events.forEach((eventName) => {
-    eventSource?.addEventListener(eventName, (e: MessageEvent) => {
-      resetStallTimer();
-      let parsed: any = e.data;
-      try {
-        parsed = JSON.parse(e.data);
-      } catch {
-        // Keep raw string if not JSON
+    for (const line of lines) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trimStart());
       }
+    }
 
-      if (eventName === "finished" || eventName === "error") {
-        isFinished = true;
-        clearStallTimer();
-      }
+    if (dataLines.length === 0) return;
+    resetStallTimer();
 
-      onEvent(eventName, parsed);
+    const rawData = dataLines.join("\n");
+    let parsed: any = rawData;
+    try {
+      parsed = JSON.parse(rawData);
+    } catch {
+      // Keep raw string if not JSON
+    }
 
-      if ((eventName === "finished" || eventName === "error") && eventSource) {
-        eventSource.close();
-        eventSource = null;
-      }
-    });
-  });
-
-  eventSource.onerror = () => {
-    // Only fire error if stream closed unexpectedly before finished/error event
-    if (!isFinished && eventSource) {
+    if (eventName === "finished" || eventName === "error") {
       isFinished = true;
       clearStallTimer();
-      onError("Unable to connect to the backend research service. Please verify server status.");
-      eventSource.close();
-      eventSource = null;
+    }
+
+    onEvent(eventName, parsed);
+
+    if (eventName === "finished" || eventName === "error") {
+      controller.abort();
     }
   };
+
+  (async () => {
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: JSON.stringify({
+          topic,
+          previous_topic: followupContext?.previousTopic || undefined,
+          previous_report: followupContext?.previousReport
+            ? followupContext.previousReport.slice(0, 3500)
+            : undefined,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        clearStallTimer();
+        isFinished = true;
+        const raw = await response.text().catch(() => "");
+        let detail = `Backend returned HTTP ${response.status}.`;
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === "object" && "detail" in parsed && parsed.detail) {
+            detail = typeof parsed.detail === "string" ? parsed.detail : JSON.stringify(parsed.detail);
+          }
+        } catch {
+          if (raw.trim()) detail = raw.trim();
+        }
+        onError(detail);
+        return;
+      }
+
+      if (!response.body) {
+        clearStallTimer();
+        isFinished = true;
+        onError("Streaming is not supported in this browser response.");
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (!isFinished) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split(/\r?\n\r?\n/);
+        buffer = parts.pop() || "";
+
+        for (const block of parts) {
+          if (block.trim()) {
+            dispatchSseBlock(block);
+          }
+          if (isFinished) break;
+        }
+      }
+
+      if (!isFinished && buffer.trim()) {
+        dispatchSseBlock(buffer);
+      }
+
+      if (!isFinished) {
+        clearStallTimer();
+        isFinished = true;
+        onError("Connection to the research backend closed unexpectedly. Please retry.");
+      }
+    } catch (err: any) {
+      clearStallTimer();
+      if (isFinished || err?.name === "AbortError") {
+        return;
+      }
+      isFinished = true;
+      onError("Unable to connect to the backend research service. Please verify server status.");
+    }
+  })();
 
   return () => {
     isFinished = true;
     clearStallTimer();
-    if (eventSource) {
-      eventSource.close();
-      eventSource = null;
-    }
+    controller.abort();
   };
 }

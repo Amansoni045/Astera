@@ -9,11 +9,12 @@ import queue
 import re
 import threading
 import time
+from typing import Dict, Optional, Set
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
-from config import ALLOWED_ORIGINS
+from config import ALLOWED_ORIGINS, RATE_LIMIT_COOLDOWN_SEC
 from pipelines.research_pipeline import run_research_pipeline, stream_research_pipeline
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -75,8 +76,47 @@ def health_check():
     return {"status": "ok", "service": "Astera Backend", "version": "1.0.0"}
 
 
+# Per-IP concurrency guard and cooldown for free-tier protection
+_RATE_LOCK = threading.Lock()
+_ACTIVE_IPS: Set[str] = set()
+_LAST_REQUEST_AT: Dict[str, float] = {}
+
+
+def _get_client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _acquire_ip_slot(ip: str) -> None:
+    now = time.monotonic()
+    with _RATE_LOCK:
+        if ip in _ACTIVE_IPS:
+            raise HTTPException(
+                status_code=429,
+                detail="A research request is already running. Please wait for it to finish.",
+            )
+        last_at = _LAST_REQUEST_AT.get(ip, 0.0)
+        remaining = RATE_LIMIT_COOLDOWN_SEC - (now - last_at)
+        if remaining > 0:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Please wait {int(remaining) + 1}s before starting another request.",
+            )
+        _ACTIVE_IPS.add(ip)
+        _LAST_REQUEST_AT[ip] = now
+
+
+def _release_ip_slot(ip: str) -> None:
+    with _RATE_LOCK:
+        _ACTIVE_IPS.discard(ip)
+
+
 class ResearchRequest(BaseModel):
     topic: str
+    previous_topic: Optional[str] = None
+    previous_report: Optional[str] = None
 
 
 class ResearchResponse(BaseModel):
@@ -110,24 +150,39 @@ def research(request: ResearchRequest, req: Request) -> ResearchResponse:
     if not topic:
         raise HTTPException(status_code=422, detail="Topic must not be empty.")
 
+    client_ip = _get_client_ip(req)
+    _acquire_ip_slot(client_ip)
     logger.info(f"API: Starting synchronous research pipeline for topic='{topic}'")
     try:
-        result = run_research_pipeline(topic)
+        result = run_research_pipeline(
+            topic,
+            previous_topic=request.previous_topic,
+            previous_report=request.previous_report,
+        )
         return ResearchResponse(**result)
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error(f"Pipeline error: {exc}")
         raise HTTPException(status_code=500, detail=f"Research pipeline failed: {str(exc)}")
+    finally:
+        _release_ip_slot(client_ip)
 
 
-@app.get("/research/stream")
-def research_stream(topic: str, request: Request):
-    """Stream real-time research pipeline progress events via Server-Sent Events (SSE)."""
-    topic_clean = topic.strip()
-    if not topic_clean:
-        raise HTTPException(status_code=422, detail="Topic must not be empty.")
-
-    logger.info(f"API: Starting SSE research stream for topic='{topic_clean}'")
+def _build_sse_response(
+    request: Request,
+    topic_clean: str,
+    previous_topic: Optional[str] = None,
+    previous_report: Optional[str] = None,
+) -> StreamingResponse:
+    """Create SSE StreamingResponse with keepalive heartbeats, timeout guard, and IP slot release."""
+    client_ip = _get_client_ip(request)
+    _acquire_ip_slot(client_ip)
     origin = get_cors_origin(request)
+    logger.info(
+        f"API: Starting SSE stream for topic='{topic_clean}' "
+        f"(has_followup_context={bool(previous_report)})"
+    )
 
     def event_generator():
         ev_queue: queue.Queue = queue.Queue()
@@ -137,7 +192,11 @@ def research_stream(topic: str, request: Request):
 
         def worker():
             try:
-                for item in stream_research_pipeline(topic_clean):
+                for item in stream_research_pipeline(
+                    topic_clean,
+                    previous_topic=previous_topic,
+                    previous_report=previous_report,
+                ):
                     ev_queue.put(("item", item))
             except Exception as exc:
                 logger.error(f"SSE stream error: {exc}")
@@ -148,32 +207,35 @@ def research_stream(topic: str, request: Request):
         thread = threading.Thread(target=worker, daemon=True)
         thread.start()
 
-        while True:
-            elapsed = time.monotonic() - start_time
-            if elapsed > max_duration_sec:
-                err_data = json.dumps({
-                    "detail": "Research timed out while waiting for the LLM provider. Please retry."
-                })
-                yield f"event: error\ndata: {err_data}\n\n"
-                break
+        try:
+            while True:
+                elapsed = time.monotonic() - start_time
+                if elapsed > max_duration_sec:
+                    err_data = json.dumps({
+                        "detail": "Research timed out while waiting for the LLM provider. Please retry."
+                    })
+                    yield f"event: error\ndata: {err_data}\n\n"
+                    break
 
-            try:
-                kind, payload = ev_queue.get(timeout=heartbeat_interval_sec)
-            except queue.Empty:
-                hb_data = json.dumps({"elapsed": int(time.monotonic() - start_time)})
-                yield f"event: heartbeat\ndata: {hb_data}\n\n"
-                continue
+                try:
+                    kind, payload = ev_queue.get(timeout=heartbeat_interval_sec)
+                except queue.Empty:
+                    hb_data = json.dumps({"elapsed": int(time.monotonic() - start_time)})
+                    yield f"event: heartbeat\ndata: {hb_data}\n\n"
+                    continue
 
-            if kind == "item":
-                event_name = payload["event"]
-                data_str = json.dumps(payload["data"])
-                yield f"event: {event_name}\ndata: {data_str}\n\n"
-            elif kind == "error":
-                err_data = json.dumps({"detail": payload})
-                yield f"event: error\ndata: {err_data}\n\n"
-                break
-            elif kind == "done":
-                break
+                if kind == "item":
+                    event_name = payload["event"]
+                    data_str = json.dumps(payload["data"])
+                    yield f"event: {event_name}\ndata: {data_str}\n\n"
+                elif kind == "error":
+                    err_data = json.dumps({"detail": payload})
+                    yield f"event: error\ndata: {err_data}\n\n"
+                    break
+                elif kind == "done":
+                    break
+        finally:
+            _release_ip_slot(client_ip)
 
     return StreamingResponse(
         event_generator(),
@@ -187,6 +249,29 @@ def research_stream(topic: str, request: Request):
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         },
+    )
+
+
+@app.get("/research/stream")
+def research_stream_get(topic: str, request: Request):
+    """Stream real-time research pipeline progress events via GET SSE."""
+    topic_clean = topic.strip()
+    if not topic_clean:
+        raise HTTPException(status_code=422, detail="Topic must not be empty.")
+    return _build_sse_response(request, topic_clean)
+
+
+@app.post("/research/stream")
+def research_stream_post(body: ResearchRequest, request: Request):
+    """Stream real-time research or context-aware follow-up events via POST SSE."""
+    topic_clean = body.topic.strip()
+    if not topic_clean:
+        raise HTTPException(status_code=422, detail="Topic must not be empty.")
+    return _build_sse_response(
+        request,
+        topic_clean,
+        previous_topic=body.previous_topic,
+        previous_report=body.previous_report,
     )
 
 

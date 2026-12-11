@@ -1,21 +1,29 @@
 """Deep Research Pipeline execution module for Astera.
 
-Implements conversational fast-path, parallel multi-query search, source authority
-ranking, parallel web scraping, bounded evidence synthesis, and SSE progress streaming.
+Implements conversational fast-path, context-aware 1-call follow-ups,
+in-memory TTL caching, parallel multi-query search, authority ranking,
+parallel web scraping, and bounded evidence synthesis.
 """
 
 import logging
 import re
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Dict, Generator, List
+from typing import Any, Dict, Generator, List, Optional, Tuple
 from urllib.parse import urlparse
 from langchain_core.messages import HumanMessage, SystemMessage
-from config import MAX_RESEARCH_CONTEXT_CHARS, TAVILY_MAX_RESULTS
+from config import (
+    CACHE_MAX_ENTRIES,
+    CACHE_TTL_SEC,
+    FOLLOWUP_CONTEXT_MAX_CHARS,
+    MAX_RESEARCH_CONTEXT_CHARS,
+    TAVILY_MAX_RESULTS,
+)
 from models.llm import get_llm
 from tools.tavily_tool import execute_raw_search
 from tools.scraper_tool import scrape_url
 from chains.writer_chain import writer_chain
-from chains.critic_chain import critic_chain
 from state import ResearchState
 
 logger = logging.getLogger(__name__)
@@ -50,6 +58,44 @@ _CONVERSATIONAL_PHRASES = {
     "okay",
 }
 
+# Thread-safe in-memory TTL cache for research results
+_CACHE_LOCK = threading.Lock()
+_RESEARCH_CACHE: Dict[str, Tuple[float, ResearchState]] = {}
+
+
+def _cache_key(topic: str) -> str:
+    return re.sub(r"\s+", " ", topic.strip().lower())
+
+
+def _get_cached_result(topic: str) -> Optional[ResearchState]:
+    key = _cache_key(topic)
+    now = time.time()
+    with _CACHE_LOCK:
+        entry = _RESEARCH_CACHE.get(key)
+        if not entry:
+            return None
+        expires_at, state = entry
+        if now >= expires_at:
+            _RESEARCH_CACHE.pop(key, None)
+            return None
+        return dict(state)  # type: ignore[return-value]
+
+
+def _store_cached_result(topic: str, state: ResearchState) -> None:
+    if not state.get("report"):
+        return
+    key = _cache_key(topic)
+    now = time.time()
+    with _CACHE_LOCK:
+        # Evict expired entries first, then oldest if still full
+        expired = [k for k, (exp, _) in _RESEARCH_CACHE.items() if now >= exp]
+        for k in expired:
+            _RESEARCH_CACHE.pop(k, None)
+        if len(_RESEARCH_CACHE) >= CACHE_MAX_ENTRIES and key not in _RESEARCH_CACHE:
+            oldest_key = min(_RESEARCH_CACHE.items(), key=lambda item: item[1][0])[0]
+            _RESEARCH_CACHE.pop(oldest_key, None)
+        _RESEARCH_CACHE[key] = (now + CACHE_TTL_SEC, dict(state))  # type: ignore[arg-type]
+
 
 def is_conversational_prompt(topic: str) -> bool:
     """Return True if the prompt is a casual greeting or meta-question that needs no web search."""
@@ -75,6 +121,48 @@ def run_conversational_reply(topic: str) -> str:
         HumanMessage(content=topic),
     ])
     return str(resp.content).strip()
+
+
+def run_followup_or_route(
+    topic: str,
+    previous_topic: str,
+    previous_report: str,
+) -> Tuple[bool, str]:
+    """Answer follow-up from previous report in 1 LLM call, or request lightweight search.
+
+    Returns:
+        Tuple of (needs_search, content_or_query). If needs_search is True, the second
+        element is the focused search query; otherwise it is the direct reply.
+    """
+    trimmed_report = previous_report[:FOLLOWUP_CONTEXT_MAX_CHARS]
+    llm = get_llm()
+    resp = llm.invoke([
+        SystemMessage(
+            content=(
+                "You are Astera, a research assistant handling a follow-up question.\n"
+                "Rules:\n"
+                "1. If the follow-up can be answered using the Previous Research Report below "
+                "(e.g. summarizing, clarifying, extracting points, simplifying, or reformatting), "
+                "answer it directly, clearly, and concisely in markdown.\n"
+                "2. ONLY if the follow-up explicitly asks for NEW external facts, recent updates, "
+                "or a different subject NOT covered in the Previous Research Report, respond with "
+                "EXACTLY one line: NEED_SEARCH: <focused web search query>\n"
+                "Do not invent facts beyond the Previous Research Report."
+            )
+        ),
+        HumanMessage(
+            content=(
+                f"Previous Topic: {previous_topic}\n\n"
+                f"Previous Research Report:\n{trimmed_report}\n\n"
+                f"Follow-Up Question: {topic}"
+            )
+        ),
+    ])
+    text = str(resp.content).strip()
+    if text.upper().startswith("NEED_SEARCH:"):
+        query = text.split(":", 1)[1].strip() or f"{previous_topic} {topic}"
+        return True, query
+    return False, text
 
 
 def generate_search_queries(topic: str) -> List[str]:
@@ -109,7 +197,7 @@ def score_source_authority(item: Dict[str, str]) -> int:
     parsed = urlparse(url)
     domain = parsed.hostname or ""
 
-    score = 10  # Base score
+    score = 10
 
     if any(auth_domain in domain for auth_domain in HIGH_AUTHORITY_DOMAINS):
         score += 30
@@ -136,7 +224,6 @@ def _build_bounded_research_context(
     search_header = f"=== SEARCH RESULTS ({total_sources} SOURCES FOUND) ===\n"
     scraped_header = f"\n\n=== SCRAPED CONTENT ({len(scraped_blocks)} PAGES SCRAPED) ===\n"
 
-    # Reserve at least 55% of budget for scraped content when available
     if scraped_blocks:
         max_search_chars = int(MAX_RESEARCH_CONTEXT_CHARS * 0.45)
         trimmed_search = search_payload[:max_search_chars]
@@ -148,8 +235,12 @@ def _build_bounded_research_context(
     return f"{search_header}{search_payload[:MAX_RESEARCH_CONTEXT_CHARS - len(search_header)]}"
 
 
-def stream_research_pipeline(topic: str) -> Generator[Dict[str, Any], None, None]:
-    """Yields real progress events and results across deep research execution stages."""
+def _execute_search_and_write(
+    topic: str,
+    queries: List[str],
+    max_scrape: int,
+) -> Generator[Dict[str, Any], None, ResearchState]:
+    """Run parallel search, parallel scrape, and writer synthesis."""
     state: ResearchState = {
         "topic": topic,
         "search_results": "",
@@ -158,23 +249,7 @@ def stream_research_pipeline(topic: str) -> Generator[Dict[str, Any], None, None
         "feedback": "",
     }
 
-    # Fast-path for greetings / casual prompts
-    if is_conversational_prompt(topic):
-        logger.info(f"[Pipeline] Fast-path conversational reply for '{topic}'")
-        yield {"event": "writer_started", "data": {"stage": "writing", "status": "Preparing reply"}}
-        state["report"] = run_conversational_reply(topic)
-        yield {"event": "writer_completed", "data": {"stage": "writing"}}
-        yield {"event": "finished", "data": state}
-        return
-
-    # Step 1: Research Planning & Query Generation
-    logger.info(f"[Pipeline] Step 1: Planning deep research for topic '{topic}'")
-    yield {"event": "search_started", "data": {"stage": "searching", "status": "Planning research strategy"}}
-
-    queries = generate_search_queries(topic)
-    logger.info(f"[Pipeline] Generated search queries: {queries}")
-
-    # Step 2: Parallel Multi-Query Search & URL Deduplication
+    # Parallel Search & URL Deduplication
     all_results: List[Dict[str, str]] = []
     seen_urls = set()
 
@@ -191,7 +266,7 @@ def stream_research_pipeline(topic: str) -> Generator[Dict[str, Any], None, None
                     seen_urls.add(url)
                     all_results.append(item)
 
-    logger.info(f"[Pipeline] Multi-query search complete. Total unique sources found: {len(all_results)}")
+    logger.info(f"[Pipeline] Search complete. Total unique sources found: {len(all_results)}")
     yield {
         "event": "search_completed",
         "data": {
@@ -201,13 +276,10 @@ def stream_research_pipeline(topic: str) -> Generator[Dict[str, Any], None, None
         },
     }
 
-    # Step 3: Domain Authority Scoring & Source Ranking
+    # Source Ranking
     ranked_results = sorted(all_results, key=score_source_authority, reverse=True)
-    num_to_scrape = min(max(3, len(ranked_results)), 4)
+    num_to_scrape = min(len(ranked_results), max_scrape)
     selected_sources = ranked_results[:num_to_scrape]
-    selected_urls = [s["url"] for s in selected_sources]
-
-    logger.info(f"[Pipeline] Selected top {len(selected_sources)} authority sources for scraping: {selected_urls}")
 
     search_payload_lines = [
         f"SOURCE [{idx}]:\nTitle: {s['title']}\nURL: {s['url']}\nSnippet: {s['snippet']}"
@@ -215,8 +287,7 @@ def stream_research_pipeline(topic: str) -> Generator[Dict[str, Any], None, None
     ]
     state["search_results"] = "\n----\n".join(search_payload_lines)
 
-    # Step 4: Parallel Multi-Page Web Scraping
-    logger.info(f"[Pipeline] Step 4: Scraping {len(selected_sources)} top-ranked pages in parallel")
+    # Parallel Web Scraping
     yield {"event": "reader_started", "data": {"stage": "reading", "total_pages": len(selected_sources)}}
 
     scraped_blocks: List[str] = []
@@ -243,13 +314,11 @@ def stream_research_pipeline(topic: str) -> Generator[Dict[str, Any], None, None
 
     state["scraped_content"] = "\n\n====================\n\n".join(scraped_blocks)
     logger.info(
-        f"[Pipeline] Scraping complete. Total scraped pages: {len(scraped_blocks)}, "
-        f"Total chars: {len(state['scraped_content'])}"
+        f"[Pipeline] Scraping complete. Pages: {len(scraped_blocks)}, Chars: {len(state['scraped_content'])}"
     )
     yield {"event": "reader_completed", "data": {"stage": "reading", "scraped_pages": len(scraped_blocks)}}
 
-    # Step 5: Writer Chain & Bounded Evidence Synthesis
-    logger.info("[Pipeline] Step 5: Running Writer Chain to draft report")
+    # Writer Chain Synthesis
     yield {"event": "writer_started", "data": {"stage": "writing", "status": "Synthesizing evidence into report"}}
 
     research_combined = _build_bounded_research_context(
@@ -257,7 +326,7 @@ def stream_research_pipeline(topic: str) -> Generator[Dict[str, Any], None, None
         scraped_blocks=scraped_blocks,
         total_sources=len(all_results),
     )
-    logger.info(f"[Pipeline] Bounded research context payload sent to Writer: {len(research_combined)} chars")
+    logger.info(f"[Pipeline] Bounded context sent to Writer: {len(research_combined)} chars")
 
     writer_result = writer_chain.invoke({
         "topic": topic,
@@ -268,28 +337,107 @@ def stream_research_pipeline(topic: str) -> Generator[Dict[str, Any], None, None
     logger.info(f"[Pipeline] Writer Chain completed. Final report length: {len(writer_result)} chars")
     yield {"event": "writer_completed", "data": {"stage": "writing"}}
 
-    # Step 6: Critic Chain Review (non-blocking if rate-limited)
-    logger.info("[Pipeline] Step 6: Running Critic Chain to review report")
-    yield {"event": "critic_started", "data": {"stage": "checking"}}
+    return state
 
-    try:
-        critic_result = critic_chain.invoke({"report": writer_result})
-        state["feedback"] = critic_result
-        logger.info("[Pipeline] Critic Chain completed evaluation.")
-    except Exception as exc:
-        logger.warning(f"[Pipeline] Critic Chain skipped due to error: {exc}")
-        state["feedback"] = ""
 
-    yield {"event": "critic_completed", "data": {"stage": "checking"}}
+def stream_research_pipeline(
+    topic: str,
+    previous_topic: Optional[str] = None,
+    previous_report: Optional[str] = None,
+) -> Generator[Dict[str, Any], None, None]:
+    """Yields real progress events and results across research execution stages."""
+    # 1. Fast-path for greetings / casual prompts
+    if is_conversational_prompt(topic):
+        logger.info(f"[Pipeline] Fast-path conversational reply for '{topic}'")
+        yield {"event": "writer_started", "data": {"stage": "writing", "status": "Preparing reply"}}
+        reply = run_conversational_reply(topic)
+        yield {"event": "writer_completed", "data": {"stage": "writing"}}
+        yield {
+            "event": "finished",
+            "data": {
+                "topic": topic,
+                "search_results": "",
+                "scraped_content": "",
+                "report": reply,
+                "feedback": "",
+            },
+        }
+        return
 
+    # 2. Context-aware 1-call follow-up (0 Tavily credits unless new search needed)
+    if previous_report and previous_report.strip():
+        prev_topic = (previous_topic or "").strip() or "Previous research"
+        logger.info(f"[Pipeline] Handling follow-up for '{topic}' using previous context ('{prev_topic}')")
+        yield {"event": "writer_started", "data": {"stage": "writing", "status": "Answering follow-up"}}
+        needs_search, content_or_query = run_followup_or_route(topic, prev_topic, previous_report)
+
+        if not needs_search:
+            yield {"event": "writer_completed", "data": {"stage": "writing"}}
+            yield {
+                "event": "finished",
+                "data": {
+                    "topic": topic,
+                    "search_results": "",
+                    "scraped_content": "",
+                    "report": content_or_query,
+                    "feedback": "",
+                },
+            }
+            return
+
+        # Lightweight single-query search for follow-ups needing fresh external facts
+        logger.info(f"[Pipeline] Follow-up requires fresh search: '{content_or_query}'")
+        yield {
+            "event": "search_started",
+            "data": {"stage": "searching", "status": "Searching for additional facts"},
+        }
+        state = yield from _execute_search_and_write(
+            topic=topic,
+            queries=[content_or_query],
+            max_scrape=2,
+        )
+        yield {"event": "finished", "data": state}
+        return
+
+    # 3. Check in-memory TTL cache for initial research queries
+    cached = _get_cached_result(topic)
+    if cached is not None:
+        logger.info(f"[Pipeline] Returning cached research result for '{topic}'")
+        yield {"event": "search_completed", "data": {"stage": "searching", "cached": True}}
+        yield {"event": "reader_completed", "data": {"stage": "reading", "cached": True}}
+        yield {"event": "writer_completed", "data": {"stage": "writing", "cached": True}}
+        yield {"event": "finished", "data": cached}
+        return
+
+    # 4. Full deep research pipeline (without critic_chain to save free-tier LLM quota)
+    logger.info(f"[Pipeline] Step 1: Planning deep research for topic '{topic}'")
+    yield {"event": "search_started", "data": {"stage": "searching", "status": "Planning research strategy"}}
+
+    queries = generate_search_queries(topic)
+    logger.info(f"[Pipeline] Generated search queries: {queries}")
+
+    state = yield from _execute_search_and_write(
+        topic=topic,
+        queries=queries,
+        max_scrape=4,
+    )
+    _store_cached_result(topic, state)
     logger.info("[Pipeline] Deep research pipeline execution completed successfully.")
     yield {"event": "finished", "data": state}
 
 
-def run_research_pipeline(topic: str) -> ResearchState:
+def run_research_pipeline(
+    topic: str,
+    previous_topic: Optional[str] = None,
+    previous_report: Optional[str] = None,
+) -> ResearchState:
     """Executes the multi-agent research pipeline synchronously and returns final state."""
     final_state = None
-    for event in stream_research_pipeline(topic):
+    for event in stream_research_pipeline(
+        topic,
+        previous_topic=previous_topic,
+        previous_report=previous_report,
+    ):
         if event["event"] == "finished":
             final_state = event["data"]
     if final_state is None:

@@ -113,7 +113,7 @@ export function useResearch(): UseResearchReturn {
             break;
           case "finished":
             cleanupStream();
-            setCompletedStages(new Set(["searching", "reading", "writing", "checking"]));
+            setCompletedStages(new Set(["searching", "reading", "writing"]));
             setStage("done");
             setStatusDetail(null);
             setResult(data as ResearchResult);
