@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useSession, signOut } from "next-auth/react";
 import { useTheme } from "next-themes";
@@ -10,6 +10,10 @@ import {
   User as UserIcon,
   Database,
   Info,
+  KeyRound,
+  Eye,
+  EyeOff,
+  Check,
   Sun,
   Moon,
   Laptop,
@@ -19,6 +23,13 @@ import {
   LogOut,
 } from "lucide-react";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import {
+  clearCustomApiKeys,
+  getCustomApiKeys,
+  hasAnyCustomKey,
+  saveCustomApiKeys,
+  type CustomApiKeys,
+} from "@/lib/apiKeys";
 import { cn } from "@/lib/utils";
 
 interface SettingsModalProps {
@@ -28,7 +39,45 @@ interface SettingsModalProps {
   onRefreshConversations?: () => void;
 }
 
-export type TabType = "general" | "account" | "data" | "about";
+export type TabType = "general" | "api-keys" | "account" | "data" | "about";
+
+const API_KEY_FIELDS: Array<{
+  key: keyof CustomApiKeys;
+  label: string;
+  placeholder: string;
+  hint: string;
+}> = [
+  {
+    key: "groq",
+    label: "Groq API Key",
+    placeholder: "gsk_...",
+    hint: "Fastest primary LLM (free or paid tier).",
+  },
+  {
+    key: "gemini",
+    label: "Google Gemini API Key",
+    placeholder: "AIza...",
+    hint: "High-context LLM fallback / primary.",
+  },
+  {
+    key: "mistral",
+    label: "Mistral API Key",
+    placeholder: "Your Mistral key...",
+    hint: "Mistral Small LLM fallback.",
+  },
+  {
+    key: "openrouter",
+    label: "OpenRouter API Key",
+    placeholder: "sk-or-...",
+    hint: "Works with free or paid OpenRouter models.",
+  },
+  {
+    key: "tavily",
+    label: "Tavily Search API Key",
+    placeholder: "tvly-...",
+    hint: "Optional web search key. Adding both an LLM key and Tavily key bypasses server rate limits.",
+  },
+];
 
 export function SettingsModal({
   isOpen,
@@ -41,8 +90,34 @@ export function SettingsModal({
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [apiKeys, setApiKeys] = useState<CustomApiKeys>({});
+  const [visibleKeys, setVisibleKeys] = useState<Record<string, boolean>>({});
+  const [keysSaved, setKeysSaved] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab);
+      setApiKeys(getCustomApiKeys());
+      setKeysSaved(false);
+    }
+  }, [isOpen, initialTab]);
 
   if (!isOpen) return null;
+
+  const hasSavedKeys = hasAnyCustomKey(apiKeys);
+
+  const handleSaveApiKeys = () => {
+    const cleaned = saveCustomApiKeys(apiKeys);
+    setApiKeys(cleaned);
+    setKeysSaved(true);
+    setTimeout(() => setKeysSaved(false), 2500);
+  };
+
+  const handleClearApiKeys = () => {
+    clearCustomApiKeys();
+    setApiKeys({});
+    setKeysSaved(false);
+  };
 
   const handleExportData = () => {
     window.open("/api/user/data", "_blank");
@@ -114,6 +189,27 @@ export function SettingsModal({
               >
                 <SettingsIcon className="h-4 w-4 text-zinc-500" />
                 <span>General</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab("api-keys")}
+                className={cn(
+                  "flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium transition-colors w-full text-left",
+                  activeTab === "api-keys"
+                    ? "bg-zinc-200/80 dark:bg-zinc-800/80 text-zinc-900 dark:text-zinc-100"
+                    : "text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/50",
+                )}
+              >
+                <span className="flex items-center gap-2.5">
+                  <KeyRound className="h-4 w-4 text-zinc-500" />
+                  <span>API Keys</span>
+                </span>
+                {hasSavedKeys && (
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-emerald-500 flex-shrink-0"
+                    title="Custom API keys active"
+                  />
+                )}
               </button>
 
               <button
@@ -213,6 +309,87 @@ export function SettingsModal({
                         <span>System</span>
                       </button>
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === "api-keys" && (
+                <div className="flex flex-col gap-5">
+                  <div>
+                    <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+                      Your API Keys (BYOK)
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
+                      Add your own paid or free-tier keys. Keys stay strictly in your browser&apos;s
+                      localStorage and are never saved in Astera&apos;s database. Leave blank to use
+                      Astera&apos;s built-in free tier.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col gap-3.5">
+                    {API_KEY_FIELDS.map(({ key, label, placeholder, hint }) => {
+                      const isShown = Boolean(visibleKeys[key]);
+                      return (
+                        <div key={key} className="flex flex-col gap-1">
+                          <label className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                            {label}
+                          </label>
+                          <div className="relative flex items-center">
+                            <input
+                              type={isShown ? "text" : "password"}
+                              value={apiKeys[key] || ""}
+                              onChange={(e) =>
+                                setApiKeys((prev) => ({ ...prev, [key]: e.target.value }))
+                              }
+                              placeholder={placeholder}
+                              autoComplete="off"
+                              spellCheck={false}
+                              className="w-full rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 px-3 py-2 pr-9 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-indigo-500"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setVisibleKeys((prev) => ({ ...prev, [key]: !prev[key] }))
+                              }
+                              className="absolute right-2.5 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
+                              aria-label={isShown ? `Hide ${label}` : `Show ${label}`}
+                            >
+                              {isShown ? (
+                                <EyeOff className="h-3.5 w-3.5" />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-zinc-400">{hint}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-zinc-200/80 dark:border-zinc-800/80">
+                    <button
+                      type="button"
+                      onClick={handleClearApiKeys}
+                      disabled={!hasSavedKeys}
+                      className="rounded-xl border border-zinc-200 dark:border-zinc-800 px-3 py-2 text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors disabled:opacity-40"
+                    >
+                      Clear All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveApiKeys}
+                      className="flex items-center gap-1.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-4 py-2 text-xs font-semibold hover:bg-zinc-800 dark:hover:bg-zinc-200 transition-colors"
+                    >
+                      {keysSaved ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-500" />
+                          <span>Saved</span>
+                        </>
+                      ) : (
+                        <span>Save Keys</span>
+                      )}
+                    </button>
                   </div>
                 </div>
               )}

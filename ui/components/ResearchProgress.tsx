@@ -63,7 +63,7 @@ export function ResearchProgress({ stage, completedStages, statusDetail }: Resea
       {/* Waking Up Backend Banner */}
       {isWaking && (
         <div className="flex items-start gap-3 rounded-xl border border-amber-300/60 dark:border-amber-700/50 bg-amber-50/70 dark:bg-amber-950/30 p-4 shadow-sm">
-          <Loader2 className="mt-0.5 h-4 w-4 flex-shrink-0 animate-spin text-amber-600 dark:text-amber-400" aria-hidden="true" />
+          <Loader2 className="mt-0.5 h-4 w-4 flex-shrink-0 astera-spin text-amber-600 dark:text-amber-400" aria-hidden="true" />
           <div className="flex flex-col gap-1">
             <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
               Waking up backend server ({elapsedSeconds}s)
@@ -154,7 +154,7 @@ export function ResearchProgress({ stage, completedStages, statusDetail }: Resea
                       </motion.div>
                     ) : isActive ? (
                       <div className="flex h-5 w-5 items-center justify-center rounded-full border border-zinc-400 dark:border-zinc-600 bg-white dark:bg-zinc-900">
-                        <Loader2 className="h-3 w-3 animate-spin text-indigo-600 dark:text-indigo-400" />
+                        <Loader2 className="h-3 w-3 astera-spin text-indigo-600 dark:text-indigo-400" />
                       </div>
                     ) : (
                       <div className="flex h-5 w-5 items-center justify-center rounded-full border border-zinc-200 dark:border-zinc-800">

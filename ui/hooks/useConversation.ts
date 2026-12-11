@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useSession } from "next-auth/react";
-import { ensureBackendAwake, streamResearchTopic } from "@/lib/api";
+import { ensureBackendAwake, isLimitErrorMessage, streamResearchTopic } from "@/lib/api";
 import { getHistory, addHistoryEntry, clearHistory } from "@/lib/history";
 import type {
   ConversationSummary,
@@ -31,6 +31,7 @@ export function useConversation() {
   const [completedStages, setCompletedStages] = useState<Set<string>>(new Set());
   const [statusDetail, setStatusDetail] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isLimitError, setIsLimitError] = useState(false);
   const cleanupRef = useRef<(() => void) | null>(null);
   const wakeAbortRef = useRef<AbortController | null>(null);
   const turnsRef = useRef<ChatTurn[]>(turns);
@@ -142,6 +143,7 @@ export function useConversation() {
     setCompletedStages(new Set());
     setStatusDetail(null);
     setError(null);
+    setIsLimitError(false);
   }, [cleanupActiveRun]);
 
   // Run research for a prompt (either brand new conversation or follow-up)
@@ -149,6 +151,7 @@ export function useConversation() {
     async (prompt: string) => {
       cleanupActiveRun();
       setError(null);
+      setIsLimitError(false);
       setStage("searching");
       setCompletedStages(new Set());
       setStatusDetail("Connecting to research backend...");
@@ -351,27 +354,30 @@ export function useConversation() {
               }
               break;
             }
-            case "error":
+            case "error": {
               cleanupRef.current = null;
               setStage("error");
               setStatusDetail(null);
-              setError(
+              const detailMsg =
                 data?.detail ||
-                  (typeof data === "string" ? data : null) ||
-                  "We couldn't complete this research right now. Please try again in a few moments.",
-              );
+                (typeof data === "string" ? data : null) ||
+                "We couldn't complete this research right now. Please try again in a few moments.";
+              setIsLimitError(data?.code === "rate_limit" || isLimitErrorMessage(detailMsg));
+              setError(detailMsg);
               setTurns((prev) =>
                 prev.map((t) =>
                   t.id === turnId ? { ...t, isStreaming: false } : t,
                 ),
               );
               break;
+            }
           }
         },
-        (errMsg) => {
+        (errMsg, isRateLimit) => {
           cleanupRef.current = null;
           setStage("error");
           setStatusDetail(null);
+          setIsLimitError(Boolean(isRateLimit) || isLimitErrorMessage(errMsg));
           setError(errMsg || "We couldn't complete this research right now.");
           setTurns((prev) =>
             prev.map((t) =>
@@ -496,6 +502,7 @@ export function useConversation() {
     completedStages,
     statusDetail,
     error,
+    isLimitError,
     newResearch,
     loadConversation,
     selectLocalEntry,

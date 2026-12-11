@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, Generator, List, Optional, Tuple
 from urllib.parse import urlparse
 from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.output_parsers import StrOutputParser
 from config import (
     CACHE_MAX_ENTRIES,
     CACHE_TTL_SEC,
@@ -20,10 +21,10 @@ from config import (
     MAX_RESEARCH_CONTEXT_CHARS,
     TAVILY_MAX_RESULTS,
 )
-from models.llm import get_llm
+from models.llm import get_custom_llm, get_llm
 from tools.tavily_tool import execute_raw_search
 from tools.scraper_tool import scrape_url
-from chains.writer_chain import writer_chain
+from prompts.writer_prompt import writer_prompt
 from state import ResearchState
 
 logger = logging.getLogger(__name__)
@@ -107,10 +108,15 @@ def is_conversational_prompt(topic: str) -> bool:
     return cleaned in _CONVERSATIONAL_PHRASES
 
 
-def run_conversational_reply(topic: str) -> str:
+def _clean_model_text(text: Any) -> str:
+    """Strip stray <think> reasoning tags and surrounding whitespace."""
+    return re.sub(r"<think>.*?</think>", "", str(text or ""), flags=re.DOTALL).strip()
+
+
+def run_conversational_reply(topic: str, llm: Optional[Any] = None) -> str:
     """Generate a fast direct reply for conversational greetings without web scraping."""
-    llm = get_llm()
-    resp = llm.invoke([
+    active_llm = llm or get_llm()
+    resp = active_llm.invoke([
         SystemMessage(
             content=(
                 "You are Astera, an autonomous deep research assistant. "
@@ -120,13 +126,14 @@ def run_conversational_reply(topic: str) -> str:
         ),
         HumanMessage(content=topic),
     ])
-    return str(resp.content).strip()
+    return _clean_model_text(resp.content)
 
 
 def run_followup_or_route(
     topic: str,
     previous_topic: str,
     previous_report: str,
+    llm: Optional[Any] = None,
 ) -> Tuple[bool, str]:
     """Answer follow-up from previous report in 1 LLM call, or request lightweight search.
 
@@ -135,8 +142,8 @@ def run_followup_or_route(
         element is the focused search query; otherwise it is the direct reply.
     """
     trimmed_report = previous_report[:FOLLOWUP_CONTEXT_MAX_CHARS]
-    llm = get_llm()
-    resp = llm.invoke([
+    active_llm = llm or get_llm()
+    resp = active_llm.invoke([
         SystemMessage(
             content=(
                 "You are Astera, a research assistant handling a follow-up question.\n"
@@ -158,14 +165,14 @@ def run_followup_or_route(
             )
         ),
     ])
-    text = str(resp.content).strip()
+    text = _clean_model_text(resp.content)
     if text.upper().startswith("NEED_SEARCH:"):
         query = text.split(":", 1)[1].strip() or f"{previous_topic} {topic}"
         return True, query
     return False, text
 
 
-def generate_search_queries(topic: str) -> List[str]:
+def generate_search_queries(topic: str, llm: Optional[Any] = None) -> List[str]:
     """Generate 2 to 3 focused, diverse search queries for fast comprehensive coverage."""
     prompt = (
         f"Generate 2 distinct, focused search queries to research the following topic.\n"
@@ -174,8 +181,8 @@ def generate_search_queries(topic: str) -> List[str]:
     )
 
     try:
-        llm = get_llm()
-        resp = llm.invoke([
+        active_llm = llm or get_llm()
+        resp = active_llm.invoke([
             SystemMessage(content="You are a research planning assistant. Output exact search query strings."),
             HumanMessage(content=prompt),
         ])
@@ -239,6 +246,8 @@ def _execute_search_and_write(
     topic: str,
     queries: List[str],
     max_scrape: int,
+    llm: Optional[Any] = None,
+    tavily_api_key: Optional[str] = None,
 ) -> Generator[Dict[str, Any], None, ResearchState]:
     """Run parallel search, parallel scrape, and writer synthesis."""
     state: ResearchState = {
@@ -255,7 +264,7 @@ def _execute_search_and_write(
 
     with ThreadPoolExecutor(max_workers=max(1, len(queries))) as executor:
         futures = {
-            executor.submit(execute_raw_search, query, TAVILY_MAX_RESULTS): query
+            executor.submit(execute_raw_search, query, TAVILY_MAX_RESULTS, tavily_api_key): query
             for query in queries
         }
         for future in as_completed(futures):
@@ -297,7 +306,7 @@ def _execute_search_and_write(
                 executor.submit(scrape_url.invoke, source["url"]): (idx, source["url"])
                 for idx, source in enumerate(selected_sources, 1)
             }
-            ordered_scraped: List[tuple[int, str]] = []
+            ordered_scraped: List[Tuple[int, str]] = []
             for future in as_completed(scrape_futures):
                 idx, url = scrape_futures[future]
                 try:
@@ -328,10 +337,15 @@ def _execute_search_and_write(
     )
     logger.info(f"[Pipeline] Bounded context sent to Writer: {len(research_combined)} chars")
 
-    writer_result = writer_chain.invoke({
-        "topic": topic,
-        "research": research_combined,
-    })
+    active_writer_chain = writer_prompt | (llm or get_llm()) | StrOutputParser()
+    writer_result = _clean_model_text(
+        active_writer_chain.invoke({
+            "topic": topic,
+            "research": research_combined,
+        })
+    )
+    if not writer_result:
+        raise RuntimeError("The AI model returned an empty report. Please retry.")
 
     state["report"] = writer_result
     logger.info(f"[Pipeline] Writer Chain completed. Final report length: {len(writer_result)} chars")
@@ -344,13 +358,19 @@ def stream_research_pipeline(
     topic: str,
     previous_topic: Optional[str] = None,
     previous_report: Optional[str] = None,
+    api_keys: Optional[Dict[str, str]] = None,
 ) -> Generator[Dict[str, Any], None, None]:
     """Yields real progress events and results across research execution stages."""
+    custom_llm = get_custom_llm(api_keys)
+    active_llm = custom_llm or get_llm()
+    tavily_key = (api_keys or {}).get("tavily") or None
+    has_custom_keys = bool(custom_llm or (tavily_key and tavily_key.strip()))
+
     # 1. Fast-path for greetings / casual prompts
     if is_conversational_prompt(topic):
         logger.info(f"[Pipeline] Fast-path conversational reply for '{topic}'")
         yield {"event": "writer_started", "data": {"stage": "writing", "status": "Preparing reply"}}
-        reply = run_conversational_reply(topic)
+        reply = run_conversational_reply(topic, llm=active_llm)
         yield {"event": "writer_completed", "data": {"stage": "writing"}}
         yield {
             "event": "finished",
@@ -369,7 +389,9 @@ def stream_research_pipeline(
         prev_topic = (previous_topic or "").strip() or "Previous research"
         logger.info(f"[Pipeline] Handling follow-up for '{topic}' using previous context ('{prev_topic}')")
         yield {"event": "writer_started", "data": {"stage": "writing", "status": "Answering follow-up"}}
-        needs_search, content_or_query = run_followup_or_route(topic, prev_topic, previous_report)
+        needs_search, content_or_query = run_followup_or_route(
+            topic, prev_topic, previous_report, llm=active_llm
+        )
 
         if not needs_search:
             yield {"event": "writer_completed", "data": {"stage": "writing"}}
@@ -395,33 +417,39 @@ def stream_research_pipeline(
             topic=topic,
             queries=[content_or_query],
             max_scrape=2,
+            llm=active_llm,
+            tavily_api_key=tavily_key,
         )
         yield {"event": "finished", "data": state}
         return
 
-    # 3. Check in-memory TTL cache for initial research queries
-    cached = _get_cached_result(topic)
-    if cached is not None:
-        logger.info(f"[Pipeline] Returning cached research result for '{topic}'")
-        yield {"event": "search_completed", "data": {"stage": "searching", "cached": True}}
-        yield {"event": "reader_completed", "data": {"stage": "reading", "cached": True}}
-        yield {"event": "writer_completed", "data": {"stage": "writing", "cached": True}}
-        yield {"event": "finished", "data": cached}
-        return
+    # 3. Check in-memory TTL cache for server-default initial research queries
+    if not has_custom_keys:
+        cached = _get_cached_result(topic)
+        if cached is not None:
+            logger.info(f"[Pipeline] Returning cached research result for '{topic}'")
+            yield {"event": "search_completed", "data": {"stage": "searching", "cached": True}}
+            yield {"event": "reader_completed", "data": {"stage": "reading", "cached": True}}
+            yield {"event": "writer_completed", "data": {"stage": "writing", "cached": True}}
+            yield {"event": "finished", "data": cached}
+            return
 
     # 4. Full deep research pipeline (without critic_chain to save free-tier LLM quota)
     logger.info(f"[Pipeline] Step 1: Planning deep research for topic '{topic}'")
     yield {"event": "search_started", "data": {"stage": "searching", "status": "Planning research strategy"}}
 
-    queries = generate_search_queries(topic)
+    queries = generate_search_queries(topic, llm=active_llm)
     logger.info(f"[Pipeline] Generated search queries: {queries}")
 
     state = yield from _execute_search_and_write(
         topic=topic,
         queries=queries,
         max_scrape=4,
+        llm=active_llm,
+        tavily_api_key=tavily_key,
     )
-    _store_cached_result(topic, state)
+    if not has_custom_keys:
+        _store_cached_result(topic, state)
     logger.info("[Pipeline] Deep research pipeline execution completed successfully.")
     yield {"event": "finished", "data": state}
 
@@ -430,6 +458,7 @@ def run_research_pipeline(
     topic: str,
     previous_topic: Optional[str] = None,
     previous_report: Optional[str] = None,
+    api_keys: Optional[Dict[str, str]] = None,
 ) -> ResearchState:
     """Executes the multi-agent research pipeline synchronously and returns final state."""
     final_state = None
@@ -437,6 +466,7 @@ def run_research_pipeline(
         topic,
         previous_topic=previous_topic,
         previous_report=previous_report,
+        api_keys=api_keys,
     ):
         if event["event"] == "finished":
             final_state = event["data"]

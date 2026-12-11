@@ -19,20 +19,26 @@ class BaseProvider(ABC):
         model_name: str,
         temperature: float = 0.0,
         timeout: int = 30,
+        api_key_override: Optional[str] = None,
     ):
         self.name = name
         self.env_key_names = env_key_names
         self.model_name = model_name
         self.temperature = temperature
         self.timeout = timeout
+        self.api_key_override = (api_key_override or "").strip() or None
         self._llm_instance: Optional[BaseChatModel] = None
 
     def is_available(self) -> bool:
-        """Check if any of the required API keys for this provider exist in environment."""
+        """Check if an override key or required env API key exists for this provider."""
+        if self.api_key_override:
+            return True
         return any(bool(os.getenv(k)) for k in self.env_key_names)
 
     def get_api_key(self) -> Optional[str]:
-        """Returns the first non-empty API key matching self.env_key_names."""
+        """Returns override API key if provided, otherwise first matching env var."""
+        if self.api_key_override:
+            return self.api_key_override
         for key in self.env_key_names:
             val = os.getenv(key)
             if val:

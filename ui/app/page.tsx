@@ -3,7 +3,7 @@
 import { useState, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertCircle, X, RefreshCw } from "lucide-react";
+import { AlertCircle, AlertTriangle, KeyRound, RefreshCw } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
 import { SearchInput } from "@/components/SearchInput";
 import { ChatContainer } from "@/components/chat/ChatContainer";
@@ -35,6 +35,7 @@ export default function WorkspacePage() {
     completedStages,
     statusDetail,
     error,
+    isLimitError,
     newResearch,
     loadConversation,
     selectLocalEntry,
@@ -145,20 +146,56 @@ export default function WorkspacePage() {
                 onNewResearch={newResearch}
               />
 
-              {/* Error Alert Display */}
+              {/* Error / Out-of-Limit Alert Display */}
               {isError && (
-                <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/50 dark:bg-rose-950/20 p-4 text-xs text-rose-600 dark:text-rose-400 flex items-center justify-between gap-3 shadow-sm">
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="h-4 w-4 flex-shrink-0" />
-                    <span>{error || "An error occurred during research pipeline execution."}</span>
+                <div
+                  className={cn(
+                    "rounded-xl border p-4 text-xs flex items-center justify-between gap-3 shadow-sm",
+                    isLimitError
+                      ? "border-amber-300/70 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300"
+                      : "border-rose-200 dark:border-rose-900/60 bg-rose-50/50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400",
+                  )}
+                >
+                  <div className="flex items-start gap-2.5">
+                    {isLimitError ? (
+                      <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
+                    )}
+                    <div className="flex flex-col gap-0.5">
+                      {isLimitError && (
+                        <span className="font-semibold">
+                          Out of limit — Usage limit reached
+                        </span>
+                      )}
+                      <span>
+                        {error || "An error occurred during research pipeline execution."}
+                      </span>
+                    </div>
                   </div>
-                  <button
-                    onClick={handleRetry}
-                    className="flex items-center gap-1.5 rounded-lg border border-rose-300 dark:border-rose-800 bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs font-medium hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors"
-                  >
-                    <RefreshCw className="h-3 w-3" />
-                    <span>Retry</span>
-                  </button>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    {isLimitError && (
+                      <button
+                        onClick={() => handleOpenSettings("api-keys")}
+                        className="flex items-center gap-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs font-medium hover:bg-amber-100 dark:hover:bg-amber-900/40 transition-colors"
+                      >
+                        <KeyRound className="h-3 w-3" />
+                        <span>Add API Key</span>
+                      </button>
+                    )}
+                    <button
+                      onClick={handleRetry}
+                      className={cn(
+                        "flex items-center gap-1.5 rounded-lg border bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs font-medium transition-colors",
+                        isLimitError
+                          ? "border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+                          : "border-rose-300 dark:border-rose-800 hover:bg-rose-100 dark:hover:bg-rose-900/40",
+                      )}
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      <span>Retry</span>
+                    </button>
+                  </div>
                 </div>
               )}
 

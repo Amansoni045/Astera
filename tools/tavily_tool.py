@@ -2,7 +2,7 @@
 
 import logging
 import os
-from typing import List, Dict, Any
+from typing import List, Dict, Optional
 from langchain.tools import tool
 from tavily import TavilyClient
 from dotenv import load_dotenv
@@ -16,15 +16,21 @@ API_KEY = os.getenv("TAVILY_API_KEY")
 tavily_client = TavilyClient(api_key=API_KEY) if API_KEY else None
 
 
-def execute_raw_search(query: str, max_results: int = TAVILY_MAX_RESULTS) -> List[Dict[str, str]]:
+def execute_raw_search(
+    query: str,
+    max_results: int = TAVILY_MAX_RESULTS,
+    api_key: Optional[str] = None,
+) -> List[Dict[str, str]]:
     """Execute raw Tavily search returning a list of dicts with title, url, and snippet."""
-    if not tavily_client:
+    custom_key = (api_key or "").strip()
+    client = TavilyClient(api_key=custom_key) if custom_key else tavily_client
+    if not client:
         raise RuntimeError("TAVILY_API_KEY is not configured on the backend.")
 
     logger.info(f"[Tavily] Executing raw search query: '{query}'")
 
     try:
-        results = tavily_client.search(
+        results = client.search(
             query=query,
             max_results=max_results,
             search_depth="basic",
@@ -46,6 +52,11 @@ def execute_raw_search(query: str, max_results: int = TAVILY_MAX_RESULTS) -> Lis
         return items
     except Exception as e:
         logger.error(f"[Tavily] Search failed for query '{query}': {e}")
+        msg = str(e).lower()
+        if any(term in msg for term in ["429", "rate limit", "quota", "usage limit", "exceeded"]):
+            raise RuntimeError(
+                "Out of limit: Search API quota or rate limit reached. Please wait and try again."
+            ) from e
         return []
 
 

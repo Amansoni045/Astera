@@ -37,7 +37,7 @@ PROVIDER_TIMEOUTS = {
 }
 
 MODEL_TEMPERATURE = 0.0
-MODEL_MAX_TOKENS = 1800
+MODEL_MAX_TOKENS = 2200
 
 # Failover & Retry Settings
 MAX_RETRIES_PER_PROVIDER = 2
@@ -47,18 +47,20 @@ PROVIDER_COOLDOWN_SEC = 60.0  # 1 minute cooldown after repeated provider failur
 
 # Tavily Search Configuration
 TAVILY_MAX_RESULTS = 4
-SEARCH_SNIPPET_MAX_LEN = 1200
+SEARCH_SNIPPET_MAX_LEN = 900
 
 # Web Scraper Configuration
 SCRAPER_TIMEOUT = 6
 SCRAPER_USER_AGENT = "Mozilla/5.0"
-SCRAPER_CONTENT_MAX_LEN = 1800
+SCRAPER_CONTENT_MAX_LEN = 1400
 
-# Maximum combined research context chars passed to Writer (keeps free-tier TPM happy)
-MAX_RESEARCH_CONTEXT_CHARS = 15000
-FOLLOWUP_CONTEXT_MAX_CHARS = 3500
+# Maximum combined research context chars passed to Writer (keeps total < ~5.5k tokens for 8k TPM free tiers)
+MAX_RESEARCH_CONTEXT_CHARS = 10500
+FOLLOWUP_CONTEXT_MAX_CHARS = 2500
 
 # In-memory TTL cache & per-IP rate limiting for free-tier protection
 CACHE_TTL_SEC = 600.0
 CACHE_MAX_ENTRIES = 50
 RATE_LIMIT_COOLDOWN_SEC = 5.0
+RATE_LIMIT_WINDOW_SEC = 600.0  # 10-minute sliding window
+MAX_REQUESTS_PER_WINDOW = 10   # Max research/follow-up requests per IP per window

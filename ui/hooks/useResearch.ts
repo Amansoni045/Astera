@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import { ensureBackendAwake, streamResearchTopic } from "@/lib/api";
+import { ensureBackendAwake, isLimitErrorMessage, streamResearchTopic } from "@/lib/api";
 import { addHistoryEntry } from "@/lib/history";
 import type { PipelineStage, ResearchResult } from "@/lib/types";
 
@@ -11,6 +11,7 @@ interface UseResearchReturn {
   statusDetail: string | null;
   result: ResearchResult | null;
   error: string | null;
+  isLimitError: boolean;
   run: (topic: string) => void;
   reset: () => void;
 }
@@ -21,6 +22,7 @@ export function useResearch(): UseResearchReturn {
   const [statusDetail, setStatusDetail] = useState<string | null>(null);
   const [result, setResult] = useState<ResearchResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isLimitError, setIsLimitError] = useState(false);
   const closeStreamRef = useRef<(() => void) | null>(null);
   const wakeAbortRef = useRef<AbortController | null>(null);
 
@@ -42,6 +44,7 @@ export function useResearch(): UseResearchReturn {
     setStatusDetail(null);
     setResult(null);
     setError(null);
+    setIsLimitError(false);
   }, []);
 
   const run = useCallback(async (topic: string) => {
@@ -51,6 +54,7 @@ export function useResearch(): UseResearchReturn {
     setStatusDetail("Connecting to research backend...");
     setResult(null);
     setError(null);
+    setIsLimitError(false);
 
     const wakeController = new AbortController();
     wakeAbortRef.current = wakeController;
@@ -124,22 +128,25 @@ export function useResearch(): UseResearchReturn {
               result: data as ResearchResult,
             });
             break;
-          case "error":
+          case "error": {
             cleanupStream();
             setStage("error");
             setStatusDetail(null);
-            setError(
+            const detailMsg =
               data?.detail ||
-                (typeof data === "string" ? data : null) ||
-                "We couldn't complete this research right now. Please try again in a few moments.",
-            );
+              (typeof data === "string" ? data : null) ||
+              "We couldn't complete this research right now. Please try again in a few moments.";
+            setIsLimitError(data?.code === "rate_limit" || isLimitErrorMessage(detailMsg));
+            setError(detailMsg);
             break;
+          }
         }
       },
-      (errMsg) => {
+      (errMsg, isRateLimit) => {
         cleanupStream();
         setStage("error");
         setStatusDetail(null);
+        setIsLimitError(Boolean(isRateLimit) || isLimitErrorMessage(errMsg));
         setError(errMsg || "We couldn't complete this research right now. Please try again in a few moments.");
       },
     );
@@ -147,5 +154,5 @@ export function useResearch(): UseResearchReturn {
     closeStreamRef.current = closeStream;
   }, []);
 
-  return { stage, completedStages, statusDetail, result, error, run, reset };
+  return { stage, completedStages, statusDetail, result, error, isLimitError, run, reset };
 }

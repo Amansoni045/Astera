@@ -9,12 +9,18 @@ import queue
 import re
 import threading
 import time
-from typing import Dict, Optional, Set
+from typing import Dict, List, Optional, Set
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
-from config import ALLOWED_ORIGINS, RATE_LIMIT_COOLDOWN_SEC
+from config import (
+    ALLOWED_ORIGINS,
+    MAX_REQUESTS_PER_WINDOW,
+    RATE_LIMIT_COOLDOWN_SEC,
+    RATE_LIMIT_WINDOW_SEC,
+)
+from models.provider_manager import RateLimitError, is_limit_error
 from pipelines.research_pipeline import run_research_pipeline, stream_research_pipeline
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -76,10 +82,11 @@ def health_check():
     return {"status": "ok", "service": "Astera Backend", "version": "1.0.0"}
 
 
-# Per-IP concurrency guard and cooldown for free-tier protection
+# Per-IP concurrency guard, cooldown, and sliding-window quota for free-tier protection
 _RATE_LOCK = threading.Lock()
 _ACTIVE_IPS: Set[str] = set()
 _LAST_REQUEST_AT: Dict[str, float] = {}
+_IP_REQUEST_TIMESTAMPS: Dict[str, List[float]] = {}
 
 
 def _get_client_ip(request: Request) -> str:
@@ -89,7 +96,7 @@ def _get_client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _acquire_ip_slot(ip: str) -> None:
+def _acquire_ip_slot(ip: str, bypass_quota: bool = False) -> None:
     now = time.monotonic()
     with _RATE_LOCK:
         if ip in _ACTIVE_IPS:
@@ -97,15 +104,34 @@ def _acquire_ip_slot(ip: str) -> None:
                 status_code=429,
                 detail="A research request is already running. Please wait for it to finish.",
             )
-        last_at = _LAST_REQUEST_AT.get(ip, 0.0)
-        remaining = RATE_LIMIT_COOLDOWN_SEC - (now - last_at)
-        if remaining > 0:
-            raise HTTPException(
-                status_code=429,
-                detail=f"Please wait {int(remaining) + 1}s before starting another request.",
-            )
+        if not bypass_quota:
+            last_at = _LAST_REQUEST_AT.get(ip, 0.0)
+            remaining = RATE_LIMIT_COOLDOWN_SEC - (now - last_at)
+            if remaining > 0:
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Out of limit: Please wait {int(remaining) + 1}s before sending another follow-up.",
+                )
+
+            cutoff = now - RATE_LIMIT_WINDOW_SEC
+            recent = [ts for ts in _IP_REQUEST_TIMESTAMPS.get(ip, []) if ts > cutoff]
+            if len(recent) >= MAX_REQUESTS_PER_WINDOW:
+                oldest_remaining = max(1, int(recent[0] + RATE_LIMIT_WINDOW_SEC - now))
+                wait_mins = max(1, (oldest_remaining + 59) // 60)
+                _IP_REQUEST_TIMESTAMPS[ip] = recent
+                raise HTTPException(
+                    status_code=429,
+                    detail=(
+                        f"Out of limit: Free-tier limit reached ({MAX_REQUESTS_PER_WINDOW} requests "
+                        f"per {int(RATE_LIMIT_WINDOW_SEC // 60)} min). Please wait ~{wait_mins} min or add your own API key in Settings."
+                    ),
+                )
+
+            recent.append(now)
+            _IP_REQUEST_TIMESTAMPS[ip] = recent
+            _LAST_REQUEST_AT[ip] = now
+
         _ACTIVE_IPS.add(ip)
-        _LAST_REQUEST_AT[ip] = now
 
 
 def _release_ip_slot(ip: str) -> None:
@@ -113,10 +139,38 @@ def _release_ip_slot(ip: str) -> None:
         _ACTIVE_IPS.discard(ip)
 
 
+class CustomApiKeys(BaseModel):
+    tavily: Optional[str] = None
+    groq: Optional[str] = None
+    gemini: Optional[str] = None
+    mistral: Optional[str] = None
+    openrouter: Optional[str] = None
+
+
+def _extract_api_keys(keys_model: Optional[CustomApiKeys]) -> Dict[str, str]:
+    if not keys_model:
+        return {}
+    raw = {
+        "tavily": keys_model.tavily,
+        "groq": keys_model.groq,
+        "gemini": keys_model.gemini,
+        "mistral": keys_model.mistral,
+        "openrouter": keys_model.openrouter,
+    }
+    return {k: v.strip() for k, v in raw.items() if isinstance(v, str) and v.strip()}
+
+
+def _has_full_byok(api_keys: Dict[str, str]) -> bool:
+    has_llm = any(k in api_keys for k in ("groq", "gemini", "mistral", "openrouter"))
+    has_tavily = "tavily" in api_keys
+    return has_llm and has_tavily
+
+
 class ResearchRequest(BaseModel):
     topic: str
     previous_topic: Optional[str] = None
     previous_report: Optional[str] = None
+    api_keys: Optional[CustomApiKeys] = None
 
 
 class ResearchResponse(BaseModel):
@@ -151,20 +205,26 @@ def research(request: ResearchRequest, req: Request) -> ResearchResponse:
         raise HTTPException(status_code=422, detail="Topic must not be empty.")
 
     client_ip = _get_client_ip(req)
-    _acquire_ip_slot(client_ip)
+    keys_dict = _extract_api_keys(request.api_keys)
+    _acquire_ip_slot(client_ip, bypass_quota=_has_full_byok(keys_dict))
     logger.info(f"API: Starting synchronous research pipeline for topic='{topic}'")
     try:
         result = run_research_pipeline(
             topic,
             previous_topic=request.previous_topic,
             previous_report=request.previous_report,
+            api_keys=keys_dict or None,
         )
         return ResearchResponse(**result)
     except HTTPException:
         raise
+    except RateLimitError as exc:
+        logger.warning(f"Rate limit error: {exc}")
+        raise HTTPException(status_code=429, detail=str(exc))
     except Exception as exc:
         logger.error(f"Pipeline error: {exc}")
-        raise HTTPException(status_code=500, detail=f"Research pipeline failed: {str(exc)}")
+        status = 429 if is_limit_error(exc) else 500
+        raise HTTPException(status_code=status, detail=f"Research pipeline failed: {str(exc)}")
     finally:
         _release_ip_slot(client_ip)
 
@@ -174,14 +234,15 @@ def _build_sse_response(
     topic_clean: str,
     previous_topic: Optional[str] = None,
     previous_report: Optional[str] = None,
+    api_keys: Optional[Dict[str, str]] = None,
 ) -> StreamingResponse:
     """Create SSE StreamingResponse with keepalive heartbeats, timeout guard, and IP slot release."""
     client_ip = _get_client_ip(request)
-    _acquire_ip_slot(client_ip)
+    _acquire_ip_slot(client_ip, bypass_quota=_has_full_byok(api_keys or {}))
     origin = get_cors_origin(request)
     logger.info(
         f"API: Starting SSE stream for topic='{topic_clean}' "
-        f"(has_followup_context={bool(previous_report)})"
+        f"(has_followup_context={bool(previous_report)}, has_custom_keys={bool(api_keys)})"
     )
 
     def event_generator():
@@ -196,11 +257,13 @@ def _build_sse_response(
                     topic_clean,
                     previous_topic=previous_topic,
                     previous_report=previous_report,
+                    api_keys=api_keys or None,
                 ):
                     ev_queue.put(("item", item))
             except Exception as exc:
                 logger.error(f"SSE stream error: {exc}")
-                ev_queue.put(("error", str(exc)))
+                code = "rate_limit" if isinstance(exc, RateLimitError) or is_limit_error(exc) else "pipeline_error"
+                ev_queue.put(("error", {"code": code, "detail": str(exc)}))
             finally:
                 ev_queue.put(("done", None))
 
@@ -229,7 +292,8 @@ def _build_sse_response(
                     data_str = json.dumps(payload["data"])
                     yield f"event: {event_name}\ndata: {data_str}\n\n"
                 elif kind == "error":
-                    err_data = json.dumps({"detail": payload})
+                    err_payload = payload if isinstance(payload, dict) else {"detail": str(payload)}
+                    err_data = json.dumps(err_payload)
                     yield f"event: error\ndata: {err_data}\n\n"
                     break
                 elif kind == "done":
@@ -267,11 +331,13 @@ def research_stream_post(body: ResearchRequest, request: Request):
     topic_clean = body.topic.strip()
     if not topic_clean:
         raise HTTPException(status_code=422, detail="Topic must not be empty.")
+    keys_dict = _extract_api_keys(body.api_keys)
     return _build_sse_response(
         request,
         topic_clean,
         previous_topic=body.previous_topic,
         previous_report=body.previous_report,
+        api_keys=keys_dict or None,
     )
 
 

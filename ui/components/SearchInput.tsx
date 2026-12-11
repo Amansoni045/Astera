@@ -2,7 +2,7 @@
 
 import { useRef, useEffect, forwardRef, useImperativeHandle, useState } from "react";
 import { motion } from "framer-motion";
-import { Search, ArrowRight, Sparkles } from "lucide-react";
+import { Search, ArrowRight, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface SearchInputProps {
@@ -125,8 +125,12 @@ export const SearchInput = forwardRef<HTMLTextAreaElement, SearchInputProps>(
             )}
             aria-label="Submit research prompt"
           >
-            <span className="hidden sm:inline">{submitLabel}</span>
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            <span className="hidden sm:inline">{disabled ? "Working" : submitLabel}</span>
+            {disabled ? (
+              <Loader2 className="h-4 w-4 astera-spin" aria-hidden="true" />
+            ) : (
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            )}
           </motion.button>
         </div>
       </form>

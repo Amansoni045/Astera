@@ -1,3 +1,4 @@
+import { getCustomApiKeys, hasAnyCustomKey } from "./apiKeys";
 import type { ResearchResult } from "./types";
 
 function getApiBase(): string {
@@ -28,10 +29,14 @@ export async function researchTopic(topic: string, timeoutMs = 60000): Promise<R
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    const customKeys = getCustomApiKeys();
     const response = await fetch(`${API_BASE}/research`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ topic }),
+      body: JSON.stringify({
+        topic,
+        api_keys: hasAnyCustomKey(customKeys) ? customKeys : undefined,
+      }),
       signal: controller.signal,
     });
 
@@ -146,10 +151,17 @@ export interface StreamFollowupContext {
   previousReport?: string;
 }
 
+export function isLimitErrorMessage(message?: string | null): boolean {
+  if (!message) return false;
+  return /out of limit|rate limit|too many requests|quota|resource_exhausted|429|free-tier limit|wait ~?\d+/i.test(
+    message,
+  );
+}
+
 export function streamResearchTopic(
   topic: string,
   onEvent: (event: string, data: any) => void,
-  onError: (errMessage: string) => void,
+  onError: (errMessage: string, isRateLimit?: boolean) => void,
   followupContext?: StreamFollowupContext,
 ): () => void {
   const url = `${API_BASE}/research/stream`;
@@ -218,6 +230,7 @@ export function streamResearchTopic(
 
   (async () => {
     try {
+      const customKeys = getCustomApiKeys();
       const response = await fetch(url, {
         method: "POST",
         headers: {
@@ -230,6 +243,7 @@ export function streamResearchTopic(
           previous_report: followupContext?.previousReport
             ? followupContext.previousReport.slice(0, 3500)
             : undefined,
+          api_keys: hasAnyCustomKey(customKeys) ? customKeys : undefined,
         }),
         signal: controller.signal,
       });
@@ -247,7 +261,7 @@ export function streamResearchTopic(
         } catch {
           if (raw.trim()) detail = raw.trim();
         }
-        onError(detail);
+        onError(detail, response.status === 429 || isLimitErrorMessage(detail));
         return;
       }
 

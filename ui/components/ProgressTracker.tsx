@@ -42,7 +42,7 @@ export function ProgressTracker({ stage }: ProgressTrackerProps) {
                 </motion.div>
               ) : isActive ? (
                 <div className="flex h-6 w-6 items-center justify-center rounded-full border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-500" />
+                  <Loader2 className="h-3.5 w-3.5 astera-spin text-zinc-500" />
                 </div>
               ) : (
                 <div className="flex h-6 w-6 items-center justify-center rounded-full border border-zinc-200 dark:border-zinc-800">
