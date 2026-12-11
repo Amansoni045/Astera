@@ -90,7 +90,7 @@ Astera/
 │   └── PULL_REQUEST_TEMPLATE.md
 ├── agents/                       # Multi-agent definitions (Planner, Scraper, Writer, Critic)
 ├── chains/                       # LangChain execution chains
-├── models/                       # Multi-provider LLM connector (Groq, Cerebras, Gemini, Mistral)
+├── models/                       # Multi-provider LLM connector (Groq, Gemini, Mistral, OpenRouter)
 ├── pipelines/                    # Deep research orchestrator & SSE generator
 ├── tools/                        # Web search & deep scraping tools
 ├── api.py                        # FastAPI production application
@@ -119,7 +119,7 @@ Astera/
 | **Backend API** | Python 3.11+, FastAPI, Uvicorn, SSE Streaming |
 | **Agent Orchestration** | LangChain, Pydantic, Custom Evidence Pipeline |
 | **Web Search & Scraping** | Tavily API, BeautifulSoup4, Playwright |
-| **Deployment** | Vercel (Frontend), Railway (Backend), Supabase (Database) |
+| **Deployment** | Vercel (Frontend), Render (Backend), Supabase (Database) |
 
 ---
 
@@ -209,9 +209,10 @@ npm run dev
 3. Set Environment Variables (`NEXT_PUBLIC_API_URL`, `DATABASE_URL`, `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, etc.).
 4. Deploy!
 
-### Backend (Railway)
-1. Deploy root directory to Railway using the included `Dockerfile` or `Procfile`.
-2. Add environment variables (`TAVILY_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `ALLOWED_ORIGINS`).
+### Backend (Render)
+1. Deploy the root directory to Render using the included `render.yaml` / `Dockerfile` (or Python runtime with `uvicorn api:app --host 0.0.0.0 --port $PORT`).
+2. Set the health check path to `/health` (or `/` which also returns `200 OK`).
+3. Add environment variables (`TAVILY_API_KEY`, at least one LLM key such as `GROQ_API_KEY` / `GEMINI_API_KEY`, and `ALLOWED_ORIGINS`).
 
 ---
 

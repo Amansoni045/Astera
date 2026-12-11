@@ -65,9 +65,10 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 
+@app.get("/")
 @app.get("/health")
 def health_check():
-    """Health check endpoint for Railway & infrastructure deployment."""
+    """Health check endpoint for Render & infrastructure deployment."""
     return {"status": "ok", "service": "Astera Backend", "version": "1.0.0"}
 
 

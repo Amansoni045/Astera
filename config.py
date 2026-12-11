@@ -16,15 +16,14 @@ DEFAULT_ALLOWED_ORIGINS = [
 # Parse extra custom origins from ALLOWED_ORIGINS env var (comma-separated)
 extra_origins = os.getenv("ALLOWED_ORIGINS", "").split(",")
 ALLOWED_ORIGINS = list(
-    set(DEFAULT_ALLOWED_ORIGINS + [o.strip() for o in extra_origins if o.strip()])
+    dict.fromkeys(DEFAULT_ALLOWED_ORIGINS + [o.strip() for o in extra_origins if o.strip()])
 )
 
 # Multi-Provider Configuration
-PROVIDER_PRIORITY = ["groq", "cerebras", "gemini", "mistral", "openrouter"]
+PROVIDER_PRIORITY = ["groq", "gemini", "mistral", "openrouter"]
 
 PROVIDER_MODELS = {
     "groq": "llama-3.1-8b-instant",
-    "cerebras": "llama3.1-8b",
     "gemini": "gemini-2.0-flash",
     "mistral": "mistral-small-latest",
     "openrouter": "meta-llama/llama-3.3-70b-instruct:free",
@@ -32,7 +31,6 @@ PROVIDER_MODELS = {
 
 PROVIDER_TIMEOUTS = {
     "groq": 30,
-    "cerebras": 30,
     "gemini": 30,
     "mistral": 30,
     "openrouter": 45,

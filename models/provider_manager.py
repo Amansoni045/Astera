@@ -21,7 +21,6 @@ from config import (
 )
 from models.providers.base import BaseProvider
 from models.providers.groq_provider import GroqProvider
-from models.providers.cerebras_provider import CerebrasProvider
 from models.providers.gemini_provider import GeminiProvider
 from models.providers.mistral_provider import MistralProvider
 from models.providers.openrouter_provider import OpenRouterProvider
@@ -61,7 +60,6 @@ class ProviderManager:
     def _register_default_providers(self):
         provider_classes: Dict[str, Type[BaseProvider]] = {
             "groq": GroqProvider,
-            "cerebras": CerebrasProvider,
             "gemini": GeminiProvider,
             "mistral": MistralProvider,
             "openrouter": OpenRouterProvider,
