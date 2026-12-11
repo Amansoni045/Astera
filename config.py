@@ -23,10 +23,10 @@ ALLOWED_ORIGINS = list(
 PROVIDER_PRIORITY = ["groq", "gemini", "mistral", "openrouter"]
 
 PROVIDER_MODELS = {
-    "groq": "llama-3.1-8b-instant",
-    "gemini": "gemini-2.0-flash",
-    "mistral": "mistral-small-latest",
-    "openrouter": "meta-llama/llama-3.3-70b-instruct:free",
+    "groq": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
+    "gemini": os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
+    "mistral": os.getenv("MISTRAL_MODEL", "mistral-small-latest"),
+    "openrouter": os.getenv("OPENROUTER_MODEL", "openrouter/free"),
 }
 
 PROVIDER_TIMEOUTS = {
