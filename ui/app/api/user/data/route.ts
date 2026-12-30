@@ -1,11 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import {
   exportUserData,
   deleteAllUserConversations,
-} from "@/lib/repositories/conversationRepository";
+} from "@/lib/conversations";
 
-export async function GET(req: NextRequest) {
+export async function GET() {
   const session = await auth();
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -20,15 +20,15 @@ export async function GET(req: NextRequest) {
         "Content-Disposition": `attachment; filename="astera_export_${Date.now()}.json"`,
       },
     });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { error: err.message || "Failed to export data" },
+      { error: "Failed to export data" },
       { status: 500 },
     );
   }
 }
 
-export async function DELETE(req: NextRequest) {
+export async function DELETE() {
   const session = await auth();
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -37,9 +37,9 @@ export async function DELETE(req: NextRequest) {
   try {
     const result = await deleteAllUserConversations(session.user.id);
     return NextResponse.json({ success: true, count: result.count });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { error: err.message || "Failed to delete conversations" },
+      { error: "Failed to delete conversations" },
       { status: 500 },
     );
   }

@@ -4,10 +4,10 @@ import {
   getConversationById,
   updateConversation,
   deleteConversation,
-} from "@/lib/repositories/conversationRepository";
+} from "@/lib/conversations";
 
 export async function GET(
-  req: NextRequest,
+  _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const session = await auth();
@@ -23,9 +23,9 @@ export async function GET(
       return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
     }
     return NextResponse.json(conversation);
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { error: err.message || "Failed to fetch conversation" },
+      { error: "Failed to fetch conversation" },
       { status: 500 },
     );
   }
@@ -52,16 +52,16 @@ export async function PATCH(
       isArchived,
     });
     return NextResponse.json(updated);
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { error: err.message || "Failed to update conversation" },
+      { error: "Failed to update conversation" },
       { status: 500 },
     );
   }
 }
 
 export async function DELETE(
-  req: NextRequest,
+  _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const session = await auth();
@@ -75,7 +75,6 @@ export async function DELETE(
     await deleteConversation(session.user.id, id);
     return NextResponse.json({ success: true });
   } catch {
-    // If conversation is already deleted or not found, return idempotent success
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ error: "Failed to delete conversation" }, { status: 500 });
   }
 }

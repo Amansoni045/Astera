@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { addResearchTurn } from "@/lib/repositories/conversationRepository";
+import { addResearchTurn } from "@/lib/conversations";
 
 export async function POST(
   req: NextRequest,
@@ -32,9 +32,9 @@ export async function POST(
     );
 
     return NextResponse.json(updated, { status: 201 });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { error: err.message || "Failed to add message to conversation" },
+      { error: "Failed to add message to conversation" },
       { status: 500 },
     );
   }

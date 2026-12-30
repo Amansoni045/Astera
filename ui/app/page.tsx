@@ -1,11 +1,10 @@
 "use client";
 
-import { useState, useCallback } from "react";
-import { useSession } from "next-auth/react";
-import { AnimatePresence, motion } from "framer-motion";
+import { useState } from "react";
+import { motion } from "framer-motion";
 import { AlertCircle, AlertTriangle, KeyRound, RefreshCw } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
-import { SearchInput } from "@/components/SearchInput";
+import { SearchInput } from "@/components/chat/SearchInput";
 import { ChatContainer } from "@/components/chat/ChatContainer";
 import { SearchModal } from "@/components/SearchModal";
 import { AuthModal } from "@/components/auth/AuthModal";
@@ -15,14 +14,12 @@ import { useConversation } from "@/hooks/useConversation";
 import { cn } from "@/lib/utils";
 
 export default function WorkspacePage() {
-  const { data: session } = useSession();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<TabType>("general");
   const [shareTarget, setShareTarget] = useState<{ id: string; title: string } | null>(null);
-  const [lastTopic, setLastTopic] = useState("");
 
   const {
     isAuthenticated,
@@ -42,9 +39,8 @@ export default function WorkspacePage() {
     executeResearchPrompt,
     renameConversation,
     pinConversation,
-    archiveConversation,
     deleteConversation,
-    clearLocal,
+    resetConversations,
   } = useConversation();
 
   const isIdle = turns.length === 0;
@@ -56,19 +52,10 @@ export default function WorkspacePage() {
     setIsSettingsOpen(true);
   };
 
-  const handleSubmit = useCallback(
-    (prompt: string) => {
-      setLastTopic(prompt);
-      executeResearchPrompt(prompt);
-    },
-    [executeResearchPrompt],
-  );
-
-  const handleRetry = useCallback(() => {
-    if (lastTopic) {
-      executeResearchPrompt(lastTopic);
-    }
-  }, [lastTopic, executeResearchPrompt]);
+  function handleRetry() {
+    const lastTurn = turns.at(-1);
+    if (lastTurn) executeResearchPrompt(lastTurn.userPrompt);
+  }
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
@@ -80,6 +67,7 @@ export default function WorkspacePage() {
         onOpenSearch={() => setIsSearchOpen(true)}
         onOpenAuthModal={() => setIsAuthOpen(true)}
         onOpenSettings={handleOpenSettings}
+        pendingTopic={isStreaming && turns.length === 1 ? turns[0].userPrompt : undefined}
         isAuthenticated={isAuthenticated}
         conversations={conversations}
         localEntries={localEntries}
@@ -102,6 +90,7 @@ export default function WorkspacePage() {
       >
         {/* Main Workspace Container */}
         <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 md:px-8 max-w-4xl w-full mx-auto flex flex-col justify-between">
+          {error && (!isError || isIdle) && <p role="alert">{error}</p>}
           {/* Landing State when Idle */}
           {isIdle ? (
             <div className="flex-1 flex flex-col items-center justify-center my-auto min-h-[70vh] py-12 text-center">
@@ -119,13 +108,14 @@ export default function WorkspacePage() {
                     What would you like to research today?
                   </h1>
                   <p className="text-sm text-zinc-500 dark:text-zinc-400 max-w-md mx-auto leading-relaxed">
-                    Astera conducts autonomous web research, synthesizes evidence across dynamic sources, and compiles structured research dossiers.
+                    Astera searches the web, reads the most relevant pages, and writes a report with
+                    links to the sources.
                   </p>
                 </div>
 
                 <div className="w-full mt-4">
                   <SearchInput
-                    onSubmit={handleSubmit}
+                    onSubmit={executeResearchPrompt}
                     disabled={isStreaming}
                     placeholder="Enter any research topic, question, or hypothesis…"
                     submitLabel="Research"
@@ -142,7 +132,6 @@ export default function WorkspacePage() {
                 currentStage={stage}
                 completedStages={completedStages}
                 statusDetail={statusDetail}
-                isStreaming={isStreaming}
                 onNewResearch={newResearch}
               />
 
@@ -164,13 +153,9 @@ export default function WorkspacePage() {
                     )}
                     <div className="flex flex-col gap-0.5">
                       {isLimitError && (
-                        <span className="font-semibold">
-                          Out of limit — Usage limit reached
-                        </span>
+                        <span className="font-semibold">Out of limit — Usage limit reached</span>
                       )}
-                      <span>
-                        {error || "An error occurred during research pipeline execution."}
-                      </span>
+                      <span>{error || "An error occurred during research pipeline execution."}</span>
                     </div>
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">
@@ -202,7 +187,7 @@ export default function WorkspacePage() {
               {/* Bottom Multi-Turn Follow-Up Input */}
               <div className="sticky bottom-4 z-20 pt-4 bg-white/80 dark:bg-zinc-950/80 backdrop-blur-md">
                 <SearchInput
-                  onSubmit={handleSubmit}
+                  onSubmit={executeResearchPrompt}
                   disabled={isStreaming}
                   placeholder="Ask a follow-up question or enter a topic to research…"
                   submitLabel="Send"
@@ -216,6 +201,7 @@ export default function WorkspacePage() {
       {/* Quick Search Modal (Cmd+K) */}
       <SearchModal
         isOpen={isSearchOpen}
+        onToggle={() => setIsSearchOpen((open) => !open)}
         onClose={() => setIsSearchOpen(false)}
         conversations={conversations}
         localEntries={localEntries}
@@ -228,20 +214,23 @@ export default function WorkspacePage() {
       <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} />
 
       {/* Settings Modal */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        initialTab={settingsTab}
-        onRefreshConversations={newResearch}
-      />
+      {isSettingsOpen && (
+        <SettingsModal
+          onClose={() => setIsSettingsOpen(false)}
+          initialTab={settingsTab}
+          onRefreshConversations={resetConversations}
+        />
+      )}
 
       {/* Public Share Link Modal */}
-      <ShareModal
-        isOpen={Boolean(shareTarget)}
-        onClose={() => setShareTarget(null)}
-        conversationId={shareTarget?.id}
-        conversationTitle={shareTarget?.title}
-      />
+      {shareTarget && (
+        <ShareModal
+          key={shareTarget.id}
+          onClose={() => setShareTarget(null)}
+          conversationId={shareTarget.id}
+          conversationTitle={shareTarget.title}
+        />
+      )}
     </div>
   );
 }

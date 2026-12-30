@@ -1,5 +1,7 @@
 "use client";
 
+import Image from "next/image";
+
 import { useState, useRef, useEffect } from "react";
 import { useSession, signOut } from "next-auth/react";
 import { LogOut, User as UserIcon, LogIn, ChevronUp, Settings as SettingsIcon, ExternalLink } from "lucide-react";
@@ -136,7 +138,7 @@ export function UserMenu({ onOpenAuthModal, onOpenSettings }: UserMenuProps) {
       >
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           {user.image ? (
-            <img
+            <Image unoptimized width={28} height={28}
               src={user.image}
               alt={user.name || "User avatar"}
               className="h-7 w-7 rounded-full object-cover border border-zinc-200 dark:border-zinc-700"

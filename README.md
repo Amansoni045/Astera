@@ -1,244 +1,93 @@
-<div align="center">
+# Astera
 
-# 🌌 Astera
+Astera takes a question, searches the web, reads selected pages and writes a Markdown report with sources. You can ask follow-up questions, reopen a conversation or share a read-only link.
 
-### Autonomous Deep Research Workspace & Evidence Synthesis Engine
+## How to explain it in an interview
 
-*Research anything. Astera searches the web, reads trusted sources, reconciles evidence, and writes comprehensive research reports.*
+> The Next.js app sends a question to FastAPI. Python decides whether the question needs web research. For a new topic it asks a language model for search queries, runs them in parallel and removes duplicate URLs. It ranks the results, reads up to four pages and gives the evidence to the model to write a report. The server streams progress so the user can see what is happening. Guests keep their history in the current browser tab. Signed-in users save conversations in PostgreSQL.
 
-[![Next.js](https://img.shields.io/badge/Next.js-16.2-black?logo=next.js)](https://nextjs.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-1.0-009688?logo=fastapi)](https://fastapi.tiangolo.com/)
-[![Auth.js](https://img.shields.io/badge/Auth.js-v5.0_beta-purple)](https://authjs.dev/)
-[![Prisma](https://img.shields.io/badge/Prisma-6.x-2D3748?logo=prisma)](https://www.prisma.io/)
-[![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?logo=supabase)](https://supabase.com/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+Start with [backend/research.py](backend/research.py). Follow the function `stream_research_pipeline` from top to bottom. Each `yield` sends one update and pauses until the caller asks for the next one. The final event contains the report.
 
-</div>
+### Trace a question through the code
 
----
+| Step | File | Responsibility |
+| --- | --- | --- |
+| 1 | [ui/app/page.tsx](ui/app/page.tsx) | Connects the search box, sidebar and chat. |
+| 2 | [ui/hooks/useConversation.ts](ui/hooks/useConversation.ts) | Starts a request, tracks progress and saves completed answers. |
+| 3 | [ui/lib/api.ts](ui/lib/api.ts) | Checks server health and reads server-sent events from a POST response. |
+| 4 | [api.py](api.py) | Validates input, applies [request limits](backend/limits.py) and returns JSON or a stream. |
+| 5 | [backend/research.py](backend/research.py) | Chooses a direct reply, cached answer, follow-up or full search. |
+| 6 | [backend/sources.py](backend/sources.py) | Searches Tavily, ranks unique URLs, reads pages and limits the evidence sent to the model. |
+| 7 | [backend/providers.py](backend/providers.py) | Calls the chosen model, retries temporary failures and switches providers if needed. |
+| 8 | [ui/components/report](ui/components/report) | Renders the report and the sources tab. |
+| 9 | [ui/lib/history.ts](ui/lib/history.ts) and [ui/lib/conversations.ts](ui/lib/conversations.ts) | Store guest history in session storage or signed-in history through Prisma. |
 
-## 📌 Overview
+The browser sends research requests directly to FastAPI. The separate [Next.js routes](ui/app/api) handle Google sign-in, conversation storage, sharing and data export. The [Prisma schema](ui/prisma/schema.prisma) defines the database tables.
 
-**Astera** is an open-source deep research application designed to turn complex research prompts into clear, highly structured, evidence-backed reports. 
+### Questions worth practicing
 
-Unlike standard conversational search bots that summarize snippet search results, Astera behaves as an autonomous research team:
-1. **Plans Research Strategy**: Breaks a prompt into multiple distinct search angles.
-2. **Discovers & Scores Sources**: Ranks web domains by authority and trust.
-3. **Scrapes Full Web Pages**: Reads full text rather than relying on brief snippets.
-4. **Reconciles Evidence**: Compares facts, removes duplicate citations, and drafts report sections.
-5. **Evaluates Completeness**: Runs a Critic agent pass to verify quality before delivering the final report.
+- **Why use a stream?** Research may take several seconds. One HTTP request carries progress updates, heartbeats and the final answer. A client that only wants the result can use `POST /research`.
+- **When does Astera skip search?** Greetings get a direct response. A follow-up such as “Summarize this” uses the previous report. If the model asks for fresh evidence, the backend runs one targeted query and reads up to two pages.
+- **Why use threads?** Search and page downloads spend much of their time waiting for network responses. Independent requests can overlap. Keeping the ranked order makes source numbers consistent.
+- **How do you manage cost?** The [cache](backend/cache.py) holds up to 50 initial reports for ten minutes. Follow-ups and requests with personal keys skip it. The writer receives at most 10,500 characters of evidence. See [config.py](backend/config.py) for the limits.
+- **What can go wrong?** An unreadable page still has its search snippet. An empty search stops the report. The ranking is a heuristic and a model can misinterpret evidence, so readers should check the linked sources. The cache and request limits are per Python process and reset on restart.
 
-Astera supports both **anonymous users** (zero storage, transient sessions) and **authenticated users** (persistent cloud history, multi-turn follow-up conversations, search, and title auto-generation).
+## Run locally
 
----
+Use Python 3.11 and Node.js 22. Run the backend and frontend in separate terminals. Keep any existing environment files.
 
-## ⚡ Why Astera?
+### Backend
 
-Traditional search engines leave you clicking through dozens of tabs, while standard LLMs are prone to hallucinating facts or citing superficial snippets.
+From the project root, create a virtual environment and install the dependencies.
 
-**How Astera is different:**
-- **Evidence-First**: Every report section is built directly from scraped web content.
-- **Multi-Turn Workspace**: Continue any research session by asking follow-up questions beneath the original report, exactly like ChatGPT.
-- **Authority Ranking**: Filters out clickbait and content farms by scoring domain authority (`.gov`, `.edu`, trusted journalism, academic portals).
-- **Cloud-Synced History**: Authenticated users can restore, search, pin, rename, or archive past research sessions effortlessly.
-
----
-
-## ✨ Features
-
-- 🔍 **Multi-Query Expansion**: Automatically plans 3-4 distinct search queries per topic.
-- 🌐 **Deep Web Reading**: Scrapes full article content from top authority sources.
-- ⚡ **Real-Time Progress Streaming**: Emits live Server-Sent Events (SSE) detailing every step (`Searching`, `Reading X/Y`, `Writing`, `Checking`).
-- 💬 **Continuous Multi-Turn Chat**: Follow-up prompts append seamlessly without losing past research reports.
-- 🔐 **Production Auth.js (NextAuth v5)**: OAuth sign-in via Google & GitHub, with zero-friction anonymous access.
-- 🗄️ **Supabase PostgreSQL & Prisma ORM**: Scalable schema built for conversations, messages, sessions, sources, bookmarks, and tags.
-- 📱 **Mobile-First & Accessible**: Fully responsive drawer sidebar, touch controls, keyboard navigation, and ARIA live regions.
-- 🎨 **Modern Aesthetics**: Sleek dark mode, glassmorphism, auto-expanding textarea, and domain favicons.
-
----
-
-## 🏗️ Architecture
-
-Astera connects a high-performance **FastAPI multi-agent backend** with a **Next.js App Router frontend**.
-
-```mermaid
-graph TD
-    User["👤 User / Browser"] -->|Next.js App Router| Frontend["💻 Next.js Frontend (React 19)"]
-    Frontend -->|Auth.js v5| Auth["🔐 Auth.js (Google / GitHub)"]
-    Auth -->|Prisma Client| DB[("🗄️ Supabase PostgreSQL")]
-    
-    Frontend -->|SSE Progress / GET| Backend["⚡ FastAPI Backend (Python)"]
-    Backend -->|Multi-Query Planner| Planner["🎯 Query Generator"]
-    Planner -->|Search API| Tavily["🔍 Tavily Web Search"]
-    Tavily -->|Domain Authority Ranking| Scraper["🌐 Playwright / BeautifulSoup Scraper"]
-    
-    Scraper -->|Full Text Context| Writer["✍️ Writer Agent (LLM)"]
-    Writer -->|Draft Report| Critic["🧐 Critic Review Agent"]
-    Critic -->|Final Verified Result| Frontend
+```sh
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+cp -n .env.example .env
 ```
 
----
+Set `TAVILY_API_KEY` and at least one model key in `.env`. Leave unused keys blank. The priority is Groq, Gemini, Mistral, then OpenRouter. Model names can be overridden with `GROQ_MODEL`, `GEMINI_MODEL`, `MISTRAL_MODEL` or `OPENROUTER_MODEL`.
 
-## 📁 Repository Structure
-
-```text
-Astera/
-├── .github/                      # Issue & PR templates
-│   ├── ISSUE_TEMPLATE/
-│   │   ├── bug_report.md
-│   │   └── feature_request.md
-│   └── PULL_REQUEST_TEMPLATE.md
-├── agents/                       # Multi-agent definitions (Planner, Scraper, Writer, Critic)
-├── chains/                       # LangChain execution chains
-├── models/                       # Multi-provider LLM connector (Groq, Gemini, Mistral, OpenRouter)
-├── pipelines/                    # Deep research orchestrator & SSE generator
-├── tools/                        # Web search & deep scraping tools
-├── api.py                        # FastAPI production application
-├── ui/                           # Next.js App Router frontend
-│   ├── app/                      # App router pages, routes & metadata
-│   ├── components/               # React UI components (Sidebar, SearchInput, ChatContainer)
-│   ├── hooks/                    # Custom React hooks (useConversation, useResearch)
-│   ├── lib/                      # Auth.js, Prisma, API clients, TypeScript definitions
-│   └── prisma/
-│       └── schema.prisma         # Production Supabase PostgreSQL schema
-├── CONTRIBUTING.md               # Contribution guidelines
-├── LICENSE                       # MIT License
-├── SECURITY.md                   # Security reporting policy
-└── requirements.txt              # Backend Python dependencies
-```
-
----
-
-## 🛠️ Tech Stack
-
-| Layer | Technologies |
-| :--- | :--- |
-| **Frontend Framework** | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS, Framer Motion |
-| **Authentication** | Auth.js (NextAuth v5), Google OAuth, GitHub OAuth |
-| **Database & ORM** | Supabase PostgreSQL, Prisma ORM (v6) |
-| **Backend API** | Python 3.11+, FastAPI, Uvicorn, SSE Streaming |
-| **Agent Orchestration** | LangChain, Pydantic, Custom Evidence Pipeline |
-| **Web Search & Scraping** | Tavily API, BeautifulSoup4, Playwright |
-| **Deployment** | Vercel (Frontend), Render (Backend), Supabase (Database) |
-
----
-
-## 🚀 Local Installation & Setup
-
-### Prerequisites
-- **Node.js**: v20+ and `npm`
-- **Python**: v3.11+
-- **Database**: PostgreSQL connection URI (e.g. Supabase)
-
-### 1. Clone the Repository
-```bash
-git clone https://github.com/your-username/Astera.git
-cd Astera
-```
-
-### 2. Backend Setup
-```bash
-# Create virtual environment
-python -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Configure environment variables
-cp .env.example .env
-```
-
-Fill your API keys in `.env`:
-```env
-TAVILY_API_KEY=tvly-your-key
-GROQ_API_KEY=gsk_your_key
-GEMINI_API_KEY=your_key
-ALLOWED_ORIGINS=http://localhost:3000
-```
-
-Start the backend server:
-```bash
+```sh
 python api.py
 ```
-*Backend runs on `http://localhost:8000` (Docs available at `http://localhost:8000/docs`).*
 
-### 3. Frontend Setup
-Open a new terminal window:
-```bash
+Open [API docs](http://localhost:8000/docs) or [health check](http://localhost:8000/health). For a terminal-only report, run `python main.py`.
+
+### Frontend
+
+```sh
 cd ui
-
-# Install dependencies
-npm install
-
-# Setup local environment
-cp .env.example .env.local
+npm ci
+cp -n .env.example .env
+openssl rand -base64 32
 ```
 
-Configure `ui/.env.local`:
-```env
-NEXT_PUBLIC_API_URL=http://localhost:8000
-DATABASE_URL=postgresql://postgres:password@localhost:5432/astera
-DIRECT_URL=postgresql://postgres:password@localhost:5432/astera
+Put the generated value in `AUTH_SECRET` in `ui/.env`. The guest workflow uses browser storage. For Google sign-in and saved conversations, set the Google credentials and both PostgreSQL URLs. Register `http://localhost:3000/api/auth/callback/google` as the local callback. For a new, empty development database, run `npx prisma db push` from `ui/`.
 
-AUTH_SECRET=your-random-auth-secret
-AUTH_GOOGLE_ID=your-google-client-id
-AUTH_GOOGLE_SECRET=your-google-client-secret
-AUTH_GITHUB_ID=your-github-client-id
-AUTH_GITHUB_SECRET=your-github-client-secret
-```
-
-Generate Prisma Client & run migrations:
-```bash
-npm exec prisma generate
-```
-
-Start Next.js dev server:
-```bash
+```sh
+npx prisma generate
 npm run dev
 ```
-*Frontend runs on `http://localhost:3000`.*
 
----
+Open [Astera](http://localhost:3000). Personal API keys entered in Settings are stored in browser local storage and sent to the backend for research. A shared link shows the conversation, including later follow-ups.
 
-## 🌐 Production Deployment
+## Verify changes
 
-### Frontend (Vercel)
-1. Push your repository to GitHub.
-2. Import project into Vercel and select root directory `ui`.
-3. Set Environment Variables (`NEXT_PUBLIC_API_URL`, `DATABASE_URL`, `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, etc.).
-4. Deploy!
+From the root with the virtual environment active, run the offline tests. They replace external model, search and page requests with test data.
 
-### Backend (Render)
-1. Deploy the root directory to Render using the included `render.yaml` / `Dockerfile` (or Python runtime with `uvicorn api:app --host 0.0.0.0 --port $PORT`).
-2. Set the health check path to `/health` (or `/` which also returns `200 OK`).
-3. Add environment variables (`TAVILY_API_KEY`, at least one LLM key such as `GROQ_API_KEY` / `GEMINI_API_KEY`, and `ALLOWED_ORIGINS`).
+```sh
+python -m unittest discover -v
+cd ui
+npm run lint
+npm run build
+```
 
----
+For a manual check, research a topic, open Sources, ask for a summary, reload the tab and reopen the conversation. With a test account, also check renaming, pinning, sharing and deleting a conversation.
 
-## 🗺️ Roadmap
+## Deploy
 
-- [x] Multi-query research strategy & authority scoring
-- [x] Real-time SSE progress streaming
-- [x] Auth.js (NextAuth v5) Google & GitHub OAuth integration
-- [x] Supabase PostgreSQL & Prisma ORM persistent storage
-- [x] Continuous multi-turn conversation feed & auto-expanding input
-- [ ] Bookmark specific report sections
-- [ ] Group conversations into Folders & Collections
-- [ ] One-click PDF & Markdown export
-- [ ] Public shared conversation links
+Use the root [Dockerfile](Dockerfile) and [Render configuration](render.yaml) for FastAPI. Set the backend environment variables on the host and use `/health` for health checks. Deploy `ui/` as the Next.js project, set its environment variables and update the Google callback URL for the deployed domain. Set `NEXT_PUBLIC_API_URL` to the backend URL and both `NEXT_PUBLIC_APP_URL` and `AUTH_URL` to the frontend URL before building. For a local production preview with `npm start`, make sure `AUTH_URL` includes the port you use.
 
----
-
-## 📄 License
-
-Distributed under the MIT License. See [`LICENSE`](LICENSE) for details.
-
----
-
-## 🙏 Acknowledgements
-
-- [Tavily AI](https://tavily.com/) for precision search API.
-- [Vercel](https://vercel.com) & [Next.js](https://nextjs.org/) for modern web primitives.
-- [Auth.js](https://authjs.dev/) for open-source authentication.
-- [Prisma](https://www.prisma.io/) & [Supabase](https://supabase.com/) for database infrastructure.
+[MIT license](LICENSE)

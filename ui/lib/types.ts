@@ -12,7 +12,6 @@ export type PipelineStage =
   | "searching"
   | "reading"
   | "writing"
-  | "checking"
   | "done"
   | "error";
 
@@ -58,7 +57,7 @@ export interface ConversationMetadataData {
   customInstructions?: string | null;
   shareToken?: string | null;
   isPublic?: boolean;
-  settings?: Record<string, any> | null;
+  settings?: Record<string, unknown> | null;
 }
 
 export interface ConversationSummary {
@@ -86,12 +85,20 @@ export interface FullConversation {
   metadata?: ConversationMetadataData | null;
 }
 
+export interface ChatTurn {
+  id: string;
+  userPrompt: string;
+  userTimestamp?: string | number;
+  result?: ResearchResult | null;
+  isStreaming?: boolean;
+}
+
 export interface HistoryEntry {
   id: string;
   topic: string;
   timestamp: number;
-  result: ResearchResult;
-  conversationId?: string;
+  result?: ResearchResult; // Older guest entries stored a single result.
+  turns?: ChatTurn[];
 }
 
 export interface ParsedReport {

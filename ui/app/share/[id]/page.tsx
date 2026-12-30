@@ -1,9 +1,9 @@
 import { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { messagesToTurns } from "@/lib/turns";
 import { Sparkles, ArrowRight, Lock } from "lucide-react";
-import { getPublicConversation } from "@/lib/repositories/conversationRepository";
-import { ChatContainer, ChatTurn } from "@/components/chat/ChatContainer";
+import { getPublicConversation } from "@/lib/conversations";
+import { ChatContainer } from "@/components/chat/ChatContainer";
 
 export async function generateMetadata({
   params,
@@ -54,30 +54,7 @@ export default async function SharedResearchPage({
     );
   }
 
-  // Group messages into turns for ChatContainer
-  const turns: ChatTurn[] = [];
-  for (let i = 0; i < conversation.messages.length; i++) {
-    const msg = conversation.messages[i];
-    if (msg.role === "user") {
-      const assistantMsg = conversation.messages[i + 1];
-      const resultData = assistantMsg?.researchSession
-        ? {
-            topic: assistantMsg.researchSession.topic,
-            search_results: assistantMsg.researchSession.searchResults,
-            scraped_content: assistantMsg.researchSession.scrapedContent,
-            report: assistantMsg.researchSession.report,
-            feedback: assistantMsg.researchSession.feedback,
-          }
-        : null;
-
-      turns.push({
-        id: msg.id,
-        userPrompt: msg.content,
-        userTimestamp: msg.createdAt,
-        result: resultData,
-      });
-    }
-  }
+  const turns = messagesToTurns(conversation.messages);
 
   return (
     <div className="min-h-screen bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex flex-col">

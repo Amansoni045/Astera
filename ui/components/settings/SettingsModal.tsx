@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import Image from "next/image";
+
+import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useSession, signOut } from "next-auth/react";
 import { useTheme } from "next-themes";
@@ -33,13 +35,26 @@ import {
 import { cn } from "@/lib/utils";
 
 interface SettingsModalProps {
-  isOpen: boolean;
   onClose: () => void;
   initialTab?: TabType;
   onRefreshConversations?: () => void;
 }
 
-export type TabType = "general" | "api-keys" | "account" | "data" | "about";
+const tabs = [
+  { id: "general", label: "General", icon: SettingsIcon },
+  { id: "api-keys", label: "API Keys", icon: KeyRound },
+  { id: "account", label: "Account", icon: UserIcon },
+  { id: "data", label: "Data", icon: Database },
+  { id: "about", label: "About", icon: Info },
+] as const;
+
+export type TabType = (typeof tabs)[number]["id"];
+
+const themes = [
+  { id: "light", label: "Light", icon: Sun },
+  { id: "dark", label: "Dark", icon: Moon },
+  { id: "system", label: "System", icon: Laptop },
+];
 
 const API_KEY_FIELDS: Array<{
   key: keyof CustomApiKeys;
@@ -75,12 +90,11 @@ const API_KEY_FIELDS: Array<{
     key: "tavily",
     label: "Tavily Search API Key",
     placeholder: "tvly-...",
-    hint: "Optional web search key. Adding both an LLM key and Tavily key bypasses server rate limits.",
+    hint: "Add a search key and a model key to use your own quota.",
   },
 ];
 
 export function SettingsModal({
-  isOpen,
   onClose,
   initialTab = "general",
   onRefreshConversations,
@@ -90,19 +104,9 @@ export function SettingsModal({
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [apiKeys, setApiKeys] = useState<CustomApiKeys>({});
+  const [apiKeys, setApiKeys] = useState<CustomApiKeys>(getCustomApiKeys);
   const [visibleKeys, setVisibleKeys] = useState<Record<string, boolean>>({});
   const [keysSaved, setKeysSaved] = useState(false);
-
-  useEffect(() => {
-    if (isOpen) {
-      setActiveTab(initialTab);
-      setApiKeys(getCustomApiKeys());
-      setKeysSaved(false);
-    }
-  }, [isOpen, initialTab]);
-
-  if (!isOpen) return null;
 
   const hasSavedKeys = hasAnyCustomKey(apiKeys);
 
@@ -171,85 +175,34 @@ export function SettingsModal({
             </button>
 
             {/* Left Navigation Tabs */}
-            <div className="w-full md:w-52 border-b md:border-b-0 md:border-r border-zinc-200/80 dark:border-zinc-800/80 p-3 bg-zinc-50/50 dark:bg-zinc-950/50 flex md:flex-col gap-1 flex-shrink-0">
+            <div className="w-full md:w-52 border-b md:border-b-0 md:border-r border-zinc-200/80 dark:border-zinc-800/80 p-3 bg-zinc-50/50 dark:bg-zinc-950/50 flex overflow-x-auto md:flex-col gap-1 flex-shrink-0">
               <div className="px-3 py-2 hidden md:block">
                 <p className="text-xs font-semibold text-zinc-400 dark:text-zinc-500 uppercase tracking-wider">
                   Settings
                 </p>
               </div>
 
-              <button
-                onClick={() => setActiveTab("general")}
-                className={cn(
-                  "flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors w-full text-left",
-                  activeTab === "general"
-                    ? "bg-zinc-200/80 dark:bg-zinc-800/80 text-zinc-900 dark:text-zinc-100"
-                    : "text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/50",
-                )}
-              >
-                <SettingsIcon className="h-4 w-4 text-zinc-500" />
-                <span>General</span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab("api-keys")}
-                className={cn(
-                  "flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium transition-colors w-full text-left",
-                  activeTab === "api-keys"
-                    ? "bg-zinc-200/80 dark:bg-zinc-800/80 text-zinc-900 dark:text-zinc-100"
-                    : "text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/50",
-                )}
-              >
-                <span className="flex items-center gap-2.5">
-                  <KeyRound className="h-4 w-4 text-zinc-500" />
-                  <span>API Keys</span>
-                </span>
-                {hasSavedKeys && (
-                  <span
-                    className="h-1.5 w-1.5 rounded-full bg-emerald-500 flex-shrink-0"
-                    title="Custom API keys active"
-                  />
-                )}
-              </button>
-
-              <button
-                onClick={() => setActiveTab("account")}
-                className={cn(
-                  "flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors w-full text-left",
-                  activeTab === "account"
-                    ? "bg-zinc-200/80 dark:bg-zinc-800/80 text-zinc-900 dark:text-zinc-100"
-                    : "text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/50",
-                )}
-              >
-                <UserIcon className="h-4 w-4 text-zinc-500" />
-                <span>Account</span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab("data")}
-                className={cn(
-                  "flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors w-full text-left",
-                  activeTab === "data"
-                    ? "bg-zinc-200/80 dark:bg-zinc-800/80 text-zinc-900 dark:text-zinc-100"
-                    : "text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/50",
-                )}
-              >
-                <Database className="h-4 w-4 text-zinc-500" />
-                <span>Data</span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab("about")}
-                className={cn(
-                  "flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors w-full text-left",
-                  activeTab === "about"
-                    ? "bg-zinc-200/80 dark:bg-zinc-800/80 text-zinc-900 dark:text-zinc-100"
-                    : "text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/50",
-                )}
-              >
-                <Info className="h-4 w-4 text-zinc-500" />
-                <span>About</span>
-              </button>
+              {tabs.map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  onClick={() => setActiveTab(id)}
+                  className={cn(
+                    "flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors w-full text-left",
+                    activeTab === id
+                      ? "bg-zinc-200/80 dark:bg-zinc-800/80 text-zinc-900 dark:text-zinc-100"
+                      : "text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/50",
+                  )}
+                >
+                  <Icon className="h-4 w-4 text-zinc-500" />
+                  <span>{label}</span>
+                  {id === "api-keys" && hasSavedKeys && (
+                    <span
+                      className="ml-auto h-1.5 w-1.5 rounded-full bg-emerald-500"
+                      title="Custom API keys active"
+                    />
+                  )}
+                </button>
+              ))}
             </div>
 
             {/* Right Content View */}
@@ -270,44 +223,21 @@ export function SettingsModal({
                       Theme Mode
                     </label>
                     <div className="grid grid-cols-3 gap-2.5">
-                      <button
-                        onClick={() => setTheme("light")}
-                        className={cn(
-                          "flex flex-col items-center justify-center gap-2 rounded-xl border p-3 text-xs font-medium transition-all",
-                          theme === "light"
-                            ? "border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400"
-                            : "border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/40 text-zinc-600 dark:text-zinc-400",
-                        )}
-                      >
-                        <Sun className="h-4 w-4" />
-                        <span>Light</span>
-                      </button>
-
-                      <button
-                        onClick={() => setTheme("dark")}
-                        className={cn(
-                          "flex flex-col items-center justify-center gap-2 rounded-xl border p-3 text-xs font-medium transition-all",
-                          theme === "dark"
-                            ? "border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400"
-                            : "border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/40 text-zinc-600 dark:text-zinc-400",
-                        )}
-                      >
-                        <Moon className="h-4 w-4" />
-                        <span>Dark</span>
-                      </button>
-
-                      <button
-                        onClick={() => setTheme("system")}
-                        className={cn(
-                          "flex flex-col items-center justify-center gap-2 rounded-xl border p-3 text-xs font-medium transition-all",
-                          theme === "system"
-                            ? "border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400"
-                            : "border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/40 text-zinc-600 dark:text-zinc-400",
-                        )}
-                      >
-                        <Laptop className="h-4 w-4" />
-                        <span>System</span>
-                      </button>
+                      {themes.map(({ id, label, icon: Icon }) => (
+                        <button
+                          key={id}
+                          onClick={() => setTheme(id)}
+                          className={cn(
+                            "flex flex-col items-center justify-center gap-2 rounded-xl border p-3 text-xs font-medium transition-all",
+                            theme === id
+                              ? "border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400"
+                              : "border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-800/40 text-zinc-600 dark:text-zinc-400",
+                          )}
+                        >
+                          <Icon className="h-4 w-4" />
+                          <span>{label}</span>
+                        </button>
+                      ))}
                     </div>
                   </div>
                 </div>
@@ -320,9 +250,9 @@ export function SettingsModal({
                       Your API Keys (BYOK)
                     </h3>
                     <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
-                      Add your own paid or free-tier keys. Keys stay strictly in your browser&apos;s
-                      localStorage and are never saved in Astera&apos;s database. Leave blank to use
-                      Astera&apos;s built-in free tier.
+                      Your browser stores these keys locally and sends them to the backend with each
+                      request. Astera does not save them in the database. Leave fields blank to use
+                      server keys.
                     </p>
                   </div>
 
@@ -348,9 +278,7 @@ export function SettingsModal({
                             />
                             <button
                               type="button"
-                              onClick={() =>
-                                setVisibleKeys((prev) => ({ ...prev, [key]: !prev[key] }))
-                              }
+                              onClick={() => setVisibleKeys((prev) => ({ ...prev, [key]: !prev[key] }))}
                               className="absolute right-2.5 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
                               aria-label={isShown ? `Hide ${label}` : `Show ${label}`}
                             >
@@ -409,7 +337,10 @@ export function SettingsModal({
                     <div className="flex flex-col gap-4">
                       <div className="flex items-center gap-4 rounded-xl border border-zinc-200 dark:border-zinc-800 p-4">
                         {session.user.image ? (
-                          <img
+                          <Image
+                            unoptimized
+                            width={48}
+                            height={48}
                             src={session.user.image}
                             alt=""
                             className="h-12 w-12 rounded-full object-cover border border-zinc-200 dark:border-zinc-700"
@@ -440,7 +371,8 @@ export function SettingsModal({
                     </div>
                   ) : (
                     <p className="text-xs text-zinc-400">
-                      You are currently browsing in anonymous mode. Sign in to save research history across devices.
+                      You are currently browsing in anonymous mode. Sign in to save research history
+                      across devices.
                     </p>
                   )}
                 </div>
@@ -516,10 +448,12 @@ export function SettingsModal({
 
                   <div className="flex flex-col gap-3 text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
                     <p>
-                      <strong className="text-zinc-900 dark:text-zinc-100">Version:</strong> 1.0.0 Production Release
+                      <strong className="text-zinc-900 dark:text-zinc-100">Version:</strong> 1.0.0
+                      Production Release
                     </p>
                     <p>
-                      <strong className="text-zinc-900 dark:text-zinc-100">License:</strong> MIT Open Source License
+                      <strong className="text-zinc-900 dark:text-zinc-100">License:</strong> MIT Open
+                      Source License
                     </p>
                   </div>
 

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { generateShareToken } from "@/lib/repositories/conversationRepository";
+import { generateShareToken } from "@/lib/conversations";
 
 export async function POST(
   req: NextRequest,
@@ -20,9 +20,9 @@ export async function POST(
     const shareUrl = `${protocol}://${host}/share/${shareToken}`;
 
     return NextResponse.json({ shareToken, shareUrl });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { error: err.message || "Failed to generate share link" },
+      { error: "Failed to generate share link" },
       { status: 500 },
     );
   }

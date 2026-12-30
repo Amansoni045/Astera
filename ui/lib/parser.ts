@@ -108,26 +108,3 @@ export function parseReport(
     criticScore,
   };
 }
-
-/**
- * Converts a bullet-point string like "- Item one\n- Item two" into an array of strings.
- */
-export function parseBulletList(text: string): string[] {
-  return text
-    .split("\n")
-    .map((line) => line.replace(/^[-*•]\s*/, "").trim())
-    .filter((line) => line.length > 0);
-}
-
-/**
- * Renders inline markdown (bold, italic, backticks) into a clean string.
- * Used for simple text sanitization before display.
- */
-export function stripMarkdown(text: string): string {
-  return text
-    .replace(/\*\*(.+?)\*\*/g, "$1")
-    .replace(/\*(.+?)\*/g, "$1")
-    .replace(/`(.+?)`/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .trim();
-}

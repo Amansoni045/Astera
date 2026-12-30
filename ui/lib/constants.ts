@@ -18,12 +18,6 @@ export const PIPELINE_STEPS: PipelineStep[] = [
   },
 ];
 
-export const STAGE_ORDER: Array<(typeof PIPELINE_STEPS)[number]["id"]> = [
-  "searching",
-  "reading",
-  "writing",
-];
-
 export const ROTATING_STATUS_MESSAGES = [
   "Searching trusted sources...",
   "Reading the latest information...",

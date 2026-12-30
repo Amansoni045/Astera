@@ -6,40 +6,23 @@ import { Share2, Copy, Check, X, Globe } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface ShareModalProps {
-  isOpen: boolean;
   onClose: () => void;
-  conversationId?: string;
+  conversationId: string;
   conversationTitle?: string;
 }
 
-export function ShareModal({
-  isOpen,
-  onClose,
-  conversationId,
-  conversationTitle,
-}: ShareModalProps) {
+export function ShareModal({ onClose, conversationId, conversationTitle }: ShareModalProps) {
   const [shareUrl, setShareUrl] = useState("");
   const [copied, setCopied] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (isOpen && conversationId) {
-      setLoading(true);
-      fetch(`/api/conversations/${conversationId}/share`, { method: "POST" })
-        .then((res) => res.json())
-        .then((data) => {
-          if (data.shareUrl) {
-            setShareUrl(data.shareUrl);
-          }
-        })
-        .finally(() => setLoading(false));
-    } else {
-      setShareUrl("");
-      setCopied(false);
-    }
-  }, [isOpen, conversationId]);
-
-  if (!isOpen) return null;
+    fetch(`/api/conversations/${conversationId}/share`, { method: "POST" })
+      .then((res) => res.json())
+      .then((data) => setShareUrl(data.shareUrl || ""))
+      .catch(() => setShareUrl(""))
+      .finally(() => setLoading(false));
+  }, [conversationId]);
 
   const handleCopy = () => {
     if (shareUrl) {
@@ -94,7 +77,7 @@ export function ShareModal({
             </div>
 
             <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-              Anyone with this link can view a read-only snapshot of this research report and its sources. Only you can edit or add follow-ups.
+              Anyone with this link can read this conversation, including future follow-ups.
             </p>
 
             <div className="flex items-center gap-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-2">
@@ -102,7 +85,7 @@ export function ShareModal({
               <input
                 type="text"
                 readOnly
-                value={loading ? "Generating public link…" : shareUrl}
+                value={loading ? "Generating public link…" : shareUrl || "Unable to generate link"}
                 className="flex-1 bg-transparent text-xs text-zinc-700 dark:text-zinc-300 font-mono focus:outline-none truncate"
               />
               <button

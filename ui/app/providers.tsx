@@ -1,7 +1,7 @@
 "use client";
 
 import { SessionProvider } from "next-auth/react";
-import { ThemeProvider } from "@/components/themeProvider";
+import { ThemeProvider } from "next-themes";
 import React from "react";
 
 export function Providers({ children }: { children: React.ReactNode }) {

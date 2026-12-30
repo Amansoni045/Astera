@@ -3,7 +3,7 @@ import { auth } from "@/lib/auth";
 import {
   getUserConversations,
   createConversation,
-} from "@/lib/repositories/conversationRepository";
+} from "@/lib/conversations";
 
 export async function GET(req: NextRequest) {
   const session = await auth();
@@ -21,9 +21,9 @@ export async function GET(req: NextRequest) {
       archived,
     });
     return NextResponse.json(conversations);
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { error: err.message || "Failed to fetch conversations" },
+      { error: "Failed to fetch conversations" },
       { status: 500 },
     );
   }
@@ -45,9 +45,9 @@ export async function POST(req: NextRequest) {
 
     const conversation = await createConversation(session.user.id, prompt.trim(), result);
     return NextResponse.json(conversation, { status: 201 });
-  } catch (err: any) {
+  } catch {
     return NextResponse.json(
-      { error: err.message || "Failed to create conversation" },
+      { error: "Failed to create conversation" },
       { status: 500 },
     );
   }

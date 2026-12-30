@@ -22,6 +22,41 @@ import type { ConversationSummary, HistoryEntry as LocalSessionEntry } from "@/l
 import type { TabType } from "@/components/settings/SettingsModal";
 import { cn } from "@/lib/utils";
 
+// Group conversations into Date Buckets
+const groupConversationsByDate = (items: ConversationSummary[]) => {
+  const pinned: ConversationSummary[] = [];
+  const now = Date.now();
+  const DAY = 24 * 60 * 60 * 1000;
+
+  const groups: Record<string, ConversationSummary[]> = {
+    Today: [],
+    Yesterday: [],
+    "Previous 7 Days": [],
+    Older: [],
+  };
+
+  for (const c of items) {
+    if (c.isPinned) {
+      pinned.push(c);
+      continue;
+    }
+    const time = new Date(c.updatedAt).getTime();
+    const age = now - time;
+
+    if (age < DAY) {
+      groups["Today"].push(c);
+    } else if (age < 2 * DAY) {
+      groups["Yesterday"].push(c);
+    } else if (age < 7 * DAY) {
+      groups["Previous 7 Days"].push(c);
+    } else {
+      groups["Older"].push(c);
+    }
+  }
+
+  return { pinned, groups };
+};
+
 interface SidebarProps {
   isOpen: boolean;
   onToggle: () => void;
@@ -30,6 +65,7 @@ interface SidebarProps {
   onOpenAuthModal: () => void;
   onOpenSettings: (tab?: TabType) => void;
   isAuthenticated: boolean;
+  pendingTopic?: string;
   conversations: ConversationSummary[];
   localEntries: LocalSessionEntry[];
   activeConversationId?: string | null;
@@ -50,6 +86,7 @@ export function Sidebar({
   onOpenAuthModal,
   onOpenSettings,
   isAuthenticated,
+  pendingTopic,
   conversations,
   localEntries,
   activeConversationId,
@@ -65,41 +102,6 @@ export function Sidebar({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
-
-  // Group conversations into Date Buckets
-  const groupConversationsByDate = (items: ConversationSummary[]) => {
-    const pinned: ConversationSummary[] = [];
-    const now = Date.now();
-    const DAY = 24 * 60 * 60 * 1000;
-
-    const groups: Record<string, ConversationSummary[]> = {
-      Today: [],
-      Yesterday: [],
-      "Previous 7 Days": [],
-      Older: [],
-    };
-
-    for (const c of items) {
-      if (c.isPinned) {
-        pinned.push(c);
-        continue;
-      }
-      const time = new Date(c.updatedAt).getTime();
-      const age = now - time;
-
-      if (age < DAY) {
-        groups["Today"].push(c);
-      } else if (age < 2 * DAY) {
-        groups["Yesterday"].push(c);
-      } else if (age < 7 * DAY) {
-        groups["Previous 7 Days"].push(c);
-      } else {
-        groups["Older"].push(c);
-      }
-    }
-
-    return { pinned, groups };
-  };
 
   const { pinned, groups } = groupConversationsByDate(conversations);
   const BUCKET_ORDER = ["Today", "Yesterday", "Previous 7 Days", "Older"];
@@ -207,51 +209,47 @@ export function Sidebar({
 
             {/* Research List */}
             <div className="flex-1 overflow-y-auto px-3 py-1 space-y-4">
-              {isAuthenticated ? (
-                conversations.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center gap-2 py-16 text-center px-4">
+              {pendingTopic && (
+                <p className="truncate rounded-lg bg-zinc-100 px-2 py-2 text-xs dark:bg-zinc-800">
+                  {pendingTopic}
+                </p>
+              )}
+              {(isAuthenticated ? conversations : localEntries).length === 0 ? (
+                !pendingTopic && (
+                  <div className="flex flex-col items-center gap-2 py-16 text-center px-4">
                     <Clock className="h-5 w-5 text-zinc-300 dark:text-zinc-700" />
-                    <p className="text-xs font-medium text-zinc-400 dark:text-zinc-600">
+                    <p className="text-xs text-zinc-400 dark:text-zinc-600">
                       No research yet. Start by asking your first question.
                     </p>
                   </div>
-                ) : (
-                  <nav className="space-y-4" aria-label="Saved conversations">
-                    {/* Pinned Section */}
-                    {pinned.length > 0 && (
-                      <div>
-                        <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-indigo-500 dark:text-indigo-400 flex items-center gap-1">
-                          <Pin className="h-2.5 w-2.5" />
-                          <span>Pinned</span>
-                        </p>
-                        <ul className="space-y-0.5">
-                          {pinned.map((item) => renderConversationItem(item))}
-                        </ul>
-                      </div>
-                    )}
-
-                    {/* Date Buckets */}
-                    {BUCKET_ORDER.filter((b) => groups[b] && groups[b].length > 0).map(
-                      (bucket) => (
-                        <div key={bucket}>
-                          <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-600">
-                            {bucket}
-                          </p>
-                          <ul className="space-y-0.5">
-                            {groups[bucket].map((item) => renderConversationItem(item))}
-                          </ul>
-                        </div>
-                      ),
-                    )}
-                  </nav>
                 )
-              ) : localEntries.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-2 py-16 text-center px-4">
-                  <Clock className="h-5 w-5 text-zinc-300 dark:text-zinc-700" />
-                  <p className="text-xs font-medium text-zinc-400 dark:text-zinc-600">
-                    No research yet. Start by asking your first question.
-                  </p>
-                </div>
+              ) : isAuthenticated ? (
+                <nav className="space-y-4" aria-label="Saved conversations">
+                  {/* Pinned Section */}
+                  {pinned.length > 0 && (
+                    <div>
+                      <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-indigo-500 dark:text-indigo-400 flex items-center gap-1">
+                        <Pin className="h-2.5 w-2.5" />
+                        <span>Pinned</span>
+                      </p>
+                      <ul className="space-y-0.5">
+                        {pinned.map((item) => renderConversationItem(item))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* Date Buckets */}
+                  {BUCKET_ORDER.filter((b) => groups[b] && groups[b].length > 0).map((bucket) => (
+                    <div key={bucket}>
+                      <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-600">
+                        {bucket}
+                      </p>
+                      <ul className="space-y-0.5">
+                        {groups[bucket].map((item) => renderConversationItem(item))}
+                      </ul>
+                    </div>
+                  ))}
+                </nav>
               ) : (
                 <nav className="space-y-2" aria-label="Session entries">
                   <div>
@@ -270,9 +268,7 @@ export function Sidebar({
                                 : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/50 dark:hover:bg-zinc-900/60 hover:text-zinc-900 dark:hover:text-zinc-200",
                             )}
                           >
-                            <span className="flex-1 truncate text-xs leading-snug">
-                              {entry.topic}
-                            </span>
+                            <span className="flex-1 truncate text-xs leading-snug">{entry.topic}</span>
                             <ChevronRight className="h-3 w-3 flex-shrink-0 text-zinc-400 opacity-0 group-hover:opacity-100 transition-opacity" />
                           </button>
                         </li>

@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 
 interface SearchModalProps {
   isOpen: boolean;
+  onToggle: () => void;
   onClose: () => void;
   conversations: ConversationSummary[];
   localEntries: HistoryEntry[];
@@ -18,6 +19,7 @@ interface SearchModalProps {
 
 export function SearchModal({
   isOpen,
+  onToggle,
   onClose,
   conversations,
   localEntries,
@@ -31,12 +33,12 @@ export function SearchModal({
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        if (isOpen) onClose();
+        onToggle();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [onToggle]);
 
   if (!isOpen) return null;
 
@@ -102,7 +104,7 @@ export function SearchModal({
                 <div className="flex flex-col items-center justify-center py-12 text-center">
                   <Clock className="h-6 w-6 text-zinc-300 dark:text-zinc-700 mb-2" />
                   <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">
-                    No research found matching "{query}"
+                    No research found matching &ldquo;{query}&rdquo;
                   </p>
                 </div>
               ) : (
@@ -138,7 +140,7 @@ export function SearchModal({
               <div className="flex flex-col items-center justify-center py-12 text-center">
                 <Clock className="h-6 w-6 text-zinc-300 dark:text-zinc-700 mb-2" />
                 <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">
-                  No local history matching "{query}"
+                  No local history matching &ldquo;{query}&rdquo;
                 </p>
               </div>
             ) : (
